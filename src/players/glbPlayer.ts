@@ -7,6 +7,7 @@ import {
   MeshStandardMaterial,
   Quaternion,
   SphereGeometry,
+  Vector2,
   Vector3,
   type Bone,
   type Object3D,
@@ -14,6 +15,7 @@ import {
 import { clone as cloneSkeleton } from 'three/addons/utils/SkeletonUtils.js'
 import type { GLTF } from 'three/addons/loaders/GLTFLoader.js'
 import { captureRig, type Rig } from './rigMap'
+import { surfaceTexture } from '../core/textures'
 import type { ProceduralPlayerColors } from './proceduralPlayer'
 
 export interface BuiltPlayer {
@@ -59,7 +61,13 @@ export function buildGlbPlayer(gltf: GLTF, colors: ProceduralPlayerColors, goali
   root.updateWorldMatrix(true, true)
 
   // team tint on the suit
-  const suit = new MeshStandardMaterial({ color: colors.jersey, roughness: 0.72 })
+  // mesh-jersey weave (real fabric normal map) catches the arena lights
+  const suit = new MeshStandardMaterial({
+    color: colors.jersey,
+    roughness: 0.72,
+    normalMap: surfaceTexture('jersey_normal', { repeat: [5, 5] }),
+    normalScale: new Vector2(0.7, 0.7),
+  })
   const joints = new MeshStandardMaterial({ color: colors.pants, roughness: 0.55 })
   clone.traverse((o: Object3D) => {
     const mesh = o as Mesh
@@ -118,7 +126,8 @@ function attachAt(
 function addGear(root: Group, rig: Rig, colors: ProceduralPlayerColors, goalie: boolean): void {
   const b = rig.bones
   const accent = new MeshStandardMaterial({ color: colors.accent, roughness: 0.6 })
-  const dark = new MeshStandardMaterial({ color: 0x16181c, roughness: 0.45 })
+  // glossy helmet/skate shells
+  const dark = new MeshStandardMaterial({ color: 0x16181c, roughness: 0.28, metalness: 0.1 })
   const pants = new MeshStandardMaterial({ color: colors.pants, roughness: 0.7 })
 
   // helmet (snug cap)
@@ -172,7 +181,13 @@ export interface StickParts {
 
 export function makeStick(parent: Object3D, goalie: boolean): StickParts {
   const group = new Group()
-  const wood = new MeshStandardMaterial({ color: 0x9a7845, roughness: 0.8 })
+  const wood = new MeshStandardMaterial({
+    map: surfaceTexture('wood_color', { srgb: true, repeat: [0.25, 2] }),
+    color: 0xd8c4a0,
+    roughness: 0.55,
+  })
+  // white cloth tape wrapped around the blade
+  const tape = new MeshStandardMaterial({ color: 0xeeeeea, roughness: 0.9 })
   const length = goalie ? 1.35 : 1.5
   if (goalie) {
     const shaft = new Mesh(new BoxGeometry(0.025, 0.6, 0.025), wood)
@@ -188,7 +203,7 @@ export function makeStick(parent: Object3D, goalie: boolean): StickParts {
     const shaft = new Mesh(new CylinderGeometry(0.014, 0.016, length, 6), wood)
     shaft.position.y = -length / 2
     group.add(shaft)
-    const blade = new Mesh(new BoxGeometry(0.03, 0.064, 0.35), wood)
+    const blade = new Mesh(new BoxGeometry(0.03, 0.064, 0.35), tape)
     blade.position.set(0, -length + 0.03, 0.14)
     group.add(blade)
   }

@@ -8,6 +8,8 @@ A 3D ice hockey game that runs in the browser. Three.js (WebGPU with WebGL2 fall
 
 - Glossy NHL-broadcast-style ice with real-time planar reflections
 - Regulation international (IIHF) rink — 61×30 m, rulebook ice markings, regulation goals and sticks
+- Full arena: white dasher boards with sponsor panels, puck scuffs and yellow kickplate; thousands of instanced fans in home/away ends who jump to their feet on goals; real CC0 PBR surface textures (rubber floor, concrete bowl, jersey weave, wood sticks)
+- Solid goal frames: skaters can't skate through the net, pucks only enter through the mouth, and a puck on top of the net is whistled dead
 - Full 5v5 with faceoffs, offside, icing, periods, overtime
 - Wrist shots, charged slap shots, poke checks, body checks with knockdowns, dekes, pull-goalie
 - Rigged human player models (Mixamo-skeleton mannequins in team gear) with authored skating strides, hockey stops, falls + get-ups; goalies with butterfly saves
@@ -56,7 +58,7 @@ Player 2 (gamepad): left stick skate, right stick aim, RT/A shoot, LB/X pass, L3
 ```bash
 npm install
 npm run dev        # dev server at localhost:5173
-npm test           # unit tests: rules, faceoffs, targeting (vitest)
+npm test           # unit tests: rules, faceoffs, targeting, net physics (vitest)
 npm run typecheck
 npm run build      # production build to dist/
 ```
@@ -75,5 +77,9 @@ node tools/pausecam.mjs       # pause menu + camera-view input remap
 The e2e tools play against the live AI, so individual assertions can fail on unlucky runs — rerun before treating a failure as real.
 
 URL params: `?webgl=1` force WebGL2 · `?menu=0` skip menu · `?ai=1` AI demo · `?controls=classic` classic scheme · `?camview=broadcast|close|vertical` camera view · `?cam=x,y,z` debug orbit camera · `?frames=N` stop after N frames · `?difficulty=easy|medium|hard` · `?period=seconds`
+
+## Credits
+
+Surface textures from [ambientCG](https://ambientcg.com) (CC0) — see `public/assets/textures/CREDITS.md`. Player mannequin: Xbot (three.js examples).
 
 Deployment: every push to `main` builds and publishes to GitHub Pages via `.github/workflows/deploy.yml`.

@@ -67,7 +67,8 @@ async function start() {
   setupLighting(scene)
   scene.add(buildRink().group)
   scene.add(buildNets())
-  scene.add(buildCrowd())
+  const crowd = buildCrowd()
+  scene.add(crowd.group)
 
   // ---- teams: bodies + visuals; human controls team 0
   const world = new World()
@@ -176,6 +177,10 @@ async function start() {
           for (const l of goalLights.values()) l.intensity = 0
         }, 2200)
         sound.goalHorn()
+        // the building gets on its feet, then settles back down
+        crowd.setExcitement(1)
+        window.setTimeout(() => crowd.setExcitement(0.35), 2600)
+        window.setTimeout(() => crowd.setExcitement(0), 4200)
         break
       }
       case 'offside':
@@ -184,6 +189,10 @@ async function start() {
         break
       case 'icing':
         showBanner('ICING', 1.6)
+        sound.whistle()
+        break
+      case 'net':
+        showBanner('PUCK ON NET', 1.6)
         sound.whistle()
         break
       case 'period_end':

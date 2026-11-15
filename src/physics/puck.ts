@@ -1,6 +1,6 @@
 import { Vector3 } from 'three'
 import { PUCK, GOAL } from '../config'
-import { boardsSDF, boardsNormal } from './geometry'
+import { boardsSDF, boardsNormal, insideNet } from './geometry'
 
 const GRAVITY = 9.81
 const ICE_BOUNCE = 0.45
@@ -61,23 +61,64 @@ export class Puck {
       }
     }
 
-    // netting: heavy damping inside the goal volume so pucks die in the net
-    for (const sx of [-1, 1]) {
-      const behindLine = sx > 0 ? this.pos.x > GOAL.lineX + 0.05 : this.pos.x < -GOAL.lineX - 0.05
-      const inBox =
-        behindLine &&
-        Math.abs(this.pos.x) < GOAL.lineX + GOAL.depth &&
-        Math.abs(this.pos.z) < GOAL.width / 2 &&
-        this.pos.y < GOAL.height
-      if (inBox) {
+    // netting: the frame only admits the puck through the mouth; side, top
+    // and back netting are solid from outside. Inside, heavy damping makes
+    // pucks die in the net.
+    for (const side of [-1, 1] as const) {
+      const p = this.pos
+      const q = this.prevPos
+      let inNow = insideNet(side, p.x, p.y, p.z)
+      const inPrev = insideNet(side, q.x, q.y, q.z)
+      if (inPrev && !inNow && p.y >= GOAL.height && p.x * side > GOAL.lineX) {
+        // rising inside the cage: the top mesh holds it
+        p.y = GOAL.height - 0.02
+        this.vel.y = Math.min(0, this.vel.y)
+        inNow = insideNet(side, p.x, p.y, p.z)
+      }
+      if (inPrev && !inNow && p.x * side > GOAL.lineX && p.y < GOAL.height) {
+        // a hard shot stepped clean through the back/side mesh in one tick:
+        // the netting holds it (clamped below)
+        inNow = true
+      }
+      if (inNow && !inPrev) {
+        const viaMouth = q.x * side <= GOAL.lineX && Math.abs(q.z) < GOAL.width / 2 && q.y < GOAL.height
+        if (!viaMouth) {
+          if (q.y >= GOAL.height) {
+            // landed on the top netting
+            p.y = GOAL.height
+            this.vel.y = Math.max(0, -this.vel.y * 0.2)
+          } else if (Math.abs(q.z) >= GOAL.width / 2) {
+            p.z = q.z
+            this.vel.z *= -0.25
+          } else {
+            p.x = q.x
+            this.vel.x *= -0.25
+          }
+          continue
+        }
+      }
+      if (inNow) {
         const damp = Math.max(0, 1 - 8 * dt)
         this.vel.multiplyScalar(damp)
-        // back of the net
+        // keep it inside the back/side netting
         const backX = GOAL.lineX + GOAL.depth - PUCK.radius
-        if (Math.abs(this.pos.x) > backX) {
-          this.pos.x = Math.sign(this.pos.x) * backX
+        if (p.x * side > backX) {
+          p.x = side * backX
           this.vel.x *= -0.2
         }
+        const sideZ = GOAL.width / 2 - PUCK.radius
+        if (Math.abs(p.z) > sideZ) {
+          p.z = Math.sign(p.z) * sideZ
+          this.vel.z *= -0.2
+        }
+      } else if (this.onNetTop(side)) {
+        // resting on the top mesh: netting grabs the puck
+        if (this.vel.y < 0) {
+          p.y = GOAL.height
+          this.vel.y = 0
+        }
+        this.vel.x *= Math.max(0, 1 - 6 * dt)
+        this.vel.z *= Math.max(0, 1 - 6 * dt)
       }
     }
 
@@ -97,6 +138,18 @@ export class Puck {
         if (-vn > 2.5) this.onBoardHit?.(-vn, this.pos.x, this.pos.z)
       }
     }
+  }
+
+  // puck sitting on the top netting of goal `side` (out of reach: whistle)
+  onNetTop(side: 1 | -1): boolean {
+    const ax = this.pos.x * side
+    return (
+      ax > GOAL.lineX &&
+      ax < GOAL.lineX + GOAL.depth &&
+      Math.abs(this.pos.z) < GOAL.width / 2 &&
+      this.pos.y >= GOAL.height - 0.01 &&
+      this.pos.y < GOAL.height + 0.05
+    )
   }
 
   shootToward(target: Vector3, power: number): void {

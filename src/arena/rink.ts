@@ -17,6 +17,10 @@ import { RINK } from '../config'
 import { perimeterPoints } from '../physics/geometry'
 import { paintIceTexture, makeScratchTexture } from './icePainter'
 import { createIceMaterial } from '../render/iceMaterial'
+import { surfaceTexture } from '../core/textures'
+
+// metres of boards covered by one repeat of the painted boards texture
+const BOARD_TILE = 16
 
 export interface RinkResult {
   group: Group
@@ -43,8 +47,10 @@ export function buildRink(): RinkResult {
   const boardsGeo = wallRibbon(pts, 0, RINK.boardHeight, true)
   const boardsMat = new MeshStandardMaterial({
     map: makeBoardsTexture(),
-    roughness: 0.55,
-    metalness: 0.05,
+    // real HDPE dasher-board roughness (scuffed plastic) tiled ~2 m
+    roughnessMap: surfaceTexture('boards_rough', { repeat: [BOARD_TILE / 2, 0.55] }),
+    roughness: 0.75,
+    metalness: 0.0,
   })
   const boards = new Mesh(boardsGeo, boardsMat)
   boards.receiveShadow = true
@@ -85,7 +91,14 @@ export function buildRink(): RinkResult {
   // ---- dark surround floor outside the boards
   const floorGeo = new ShapeGeometry(outerFloorShape())
   floorGeo.rotateX(-Math.PI / 2)
-  const floor = new Mesh(floorGeo, new MeshStandardMaterial({ color: 0x11151c, roughness: 0.9 }))
+  // rubber arena flooring; ShapeGeometry UVs are in metres → 2.5 m tiles
+  const floorMat = new MeshStandardMaterial({
+    map: surfaceTexture('rubber_color', { srgb: true, repeat: [0.4, 0.4] }),
+    normalMap: surfaceTexture('rubber_normal', { repeat: [0.4, 0.4] }),
+    color: 0x6a7280,
+    roughness: 0.85,
+  })
+  const floor = new Mesh(floorGeo, floorMat)
   floor.position.y = -0.01
   group.add(floor)
 
@@ -170,16 +183,19 @@ function wallRibbon(
       ox = (tz / tl) * outset
       oz = (-tx / tl) * outset
     }
-    // u runs backward so the texture reads left-to-right from inside the rink
-    const u = -(arc[i]! / total) * (total / 3)
+    // u follows the perimeter direction, which reads left-to-right from
+    // inside the rink; one texture repeat spans BOARD_TILE metres of boards
+    const u = (arc[i]! / total) * (total / BOARD_TILE)
     positions.set([p.x + ox, y0, p.z + oz], (i * 2 + 0) * 3)
     positions.set([p.x + ox, y1, p.z + oz], (i * 2 + 1) * 3)
     uvs.set([u, 0], (i * 2 + 0) * 2)
     uvs.set([u, 1], (i * 2 + 1) * 2)
     if (i < n) {
       const a = i * 2
-      if (faceInward) indices.push(a, a + 1, a + 2, a + 1, a + 3, a + 2)
-      else indices.push(a, a + 2, a + 1, a + 1, a + 2, a + 3)
+      // perimeterPoints() runs counter-clockwise seen from above, so the
+      // (a, a+1, a+2) order faces OUT of the rink; inward needs the flip
+      if (faceInward) indices.push(a, a + 2, a + 1, a + 1, a + 2, a + 3)
+      else indices.push(a, a + 1, a + 2, a + 1, a + 3, a + 2)
     }
   }
 
@@ -191,37 +207,77 @@ function wallRibbon(
   return geo
 }
 
-// White dasher boards with a yellow kickplate and neutral ad panels.
-// u tiles every ~3 m of board length.
+// White dasher boards: yellow kickplate, a run of distinct sponsor panels
+// and the black puck scuffs real boards collect along the bottom.
+// One repeat spans BOARD_TILE metres.
 function makeBoardsTexture(): CanvasTexture {
-  const w = 1024
-  const h = 256
+  const panels = 5
+  const pw = 640 // px per panel (~3.2 m)
+  const w = pw * panels
+  const h = 224
   const canvas = document.createElement('canvas')
   canvas.width = w
   canvas.height = h
   const ctx = canvas.getContext('2d')!
 
-  ctx.fillStyle = '#f5f6f7'
+  ctx.fillStyle = '#f4f5f6'
   ctx.fillRect(0, 0, w, h)
 
-  // ad panel across the middle band
-  const ads = ['GLACIER', 'RINKSIDE', 'NORTHBANK', 'ICE PRO']
-  const brand = ads[Math.floor(Math.random() * ads.length)]!
-  ctx.fillStyle = ['#0a3a7c', '#7c1020', '#0e5c38', '#333a44'][Math.floor(Math.random() * 4)]!
-  ctx.fillRect(w * 0.08, h * 0.22, w * 0.84, h * 0.5)
-  ctx.fillStyle = '#ffffff'
-  ctx.font = `bold ${Math.round(h * 0.32)}px system-ui, sans-serif`
+  const ads: Array<{ text: string; bg: string; fg: string; style: 'block' | 'text' | 'stripe' }> = [
+    { text: 'GLACIER', bg: '#0a3a7c', fg: '#ffffff', style: 'block' },
+    { text: 'NORTHBANK', bg: '#f4f5f6', fg: '#7c1020', style: 'text' },
+    { text: 'ICE PRO', bg: '#14181f', fg: '#f2c230', style: 'block' },
+    { text: 'RINKSIDE', bg: '#0e5c38', fg: '#ffffff', style: 'stripe' },
+    { text: 'POLAR AIR', bg: '#f4f5f6', fg: '#0a3a7c', style: 'text' },
+  ]
   ctx.textAlign = 'center'
   ctx.textBaseline = 'middle'
-  ctx.fillText(brand, w / 2, h * 0.47)
+  for (let i = 0; i < panels; i++) {
+    const ad = ads[i]!
+    const x0 = i * pw
+    const top = h * 0.14
+    const ph = h * 0.6
+    if (ad.style === 'block') {
+      ctx.fillStyle = ad.bg
+      ctx.fillRect(x0 + pw * 0.04, top, pw * 0.92, ph)
+    } else if (ad.style === 'stripe') {
+      ctx.fillStyle = ad.bg
+      ctx.fillRect(x0 + pw * 0.04, top, pw * 0.92, ph)
+      ctx.fillStyle = 'rgba(255,255,255,0.18)'
+      for (let k = 0; k < 6; k++) ctx.fillRect(x0 + pw * (0.08 + k * 0.03), top, pw * 0.012, ph)
+    }
+    ctx.fillStyle = ad.fg
+    ctx.font = `900 ${Math.round(h * (ad.style === 'text' ? 0.36 : 0.3))}px system-ui, Arial, sans-serif`
+    ctx.fillText(ad.text, x0 + pw / 2, top + ph / 2 + 2, pw * 0.84)
+  }
 
   // yellow kickplate at the ice edge (bottom of the ribbon: v=0)
   ctx.fillStyle = '#f2c230'
   ctx.fillRect(0, h * 0.86, w, h * 0.14)
 
+  // puck marks: dark streaks concentrated low on the boards
+  for (let i = 0; i < 260; i++) {
+    const x = Math.random() * w
+    const y = h * (0.62 + Math.pow(Math.random(), 0.6) * 0.3)
+    const len = 6 + Math.random() * 34
+    ctx.strokeStyle = `rgba(20,20,24,${0.15 + Math.random() * 0.45})`
+    ctx.lineWidth = 1.5 + Math.random() * 4
+    ctx.lineCap = 'round'
+    ctx.beginPath()
+    ctx.moveTo(x, y)
+    ctx.lineTo(x + len * (Math.random() < 0.5 ? -1 : 1), y + (Math.random() - 0.5) * 6)
+    ctx.stroke()
+  }
+  // faint grime gradient toward the ice
+  const grime = ctx.createLinearGradient(0, h * 0.55, 0, h * 0.86)
+  grime.addColorStop(0, 'rgba(60,64,72,0)')
+  grime.addColorStop(1, 'rgba(60,64,72,0.12)')
+  ctx.fillStyle = grime
+  ctx.fillRect(0, h * 0.55, w, h * 0.31)
+
   const tex = new CanvasTexture(canvas)
   tex.colorSpace = SRGBColorSpace
   tex.wrapS = RepeatWrapping
-  tex.anisotropy = 4
+  tex.anisotropy = 8
   return tex
 }

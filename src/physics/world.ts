@@ -4,6 +4,7 @@ import { SkaterBody, SKATER_RADIUS } from './skaterBody'
 import { Possession } from './possession'
 import type { PlayerIntent } from '../input/intent'
 import { GOAL, PUCK } from '../config'
+import { collideCircleWithNets } from './geometry'
 
 export interface GoalEvent {
   // +1 = goal at +x end, -1 = goal at -x end
@@ -48,6 +49,11 @@ export class World {
       if (intent) s.step(dt, intent)
     }
     this.resolveSkaterCollisions()
+    // goal frames are solid; goalies play in front of the line and are
+    // positioned by their brain, so only skaters collide
+    for (const s of this.skaters) {
+      if (!this.blockers.has(s)) collideCircleWithNets(s.pos, s.vel, SKATER_RADIUS)
+    }
 
     // pass-target bookkeeping: expires by timer or on any pickup
     if (this.passTarget) {
@@ -188,7 +194,7 @@ export class World {
     const dx = this.puck.pos.x - poker.pos.x
     const dz = this.puck.pos.z - poker.pos.z
     const d = Math.hypot(dx, dz)
-    if (d > 1.7) return false
+    if (d > 1.7 || d < 1e-4) return false
     // must be roughly facing the puck
     const facing = (dx * Math.cos(poker.heading) + dz * Math.sin(poker.heading)) / (d || 1)
     if (facing < 0.25) return false

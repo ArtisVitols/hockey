@@ -3,7 +3,7 @@ import type { World } from '../physics/world'
 import { SKATER_RADIUS, type SkaterBody } from '../physics/skaterBody'
 import { neutralDot, endZoneDot, zSideOf, type Dot } from './faceoff'
 
-export type StoppageReason = 'offside' | 'icing'
+export type StoppageReason = 'offside' | 'icing' | 'net'
 
 export interface Stoppage {
   reason: StoppageReason
@@ -15,6 +15,8 @@ export interface Stoppage {
 // attackDirOf(team) → +1 if that team attacks the +x goal this period.
 export class Rules {
   private prevPuckX = 0
+  // how long the puck has sat on top of a goal's netting
+  private onNetTimer = 0
 
   constructor(
     private world: World,
@@ -24,13 +26,25 @@ export class Rules {
 
   reset(): void {
     this.prevPuckX = this.world.puck.pos.x
+    this.onNetTimer = 0
   }
 
-  check(): Stoppage | null {
+  check(dt = 1 / 120): Stoppage | null {
     const puck = this.world.puck
     const prevX = this.prevPuckX
     const curX = puck.pos.x
     this.prevPuckX = curX
+
+    // ---- puck out of reach on top of the net: whistle, faceoff in that zone
+    const netSide = puck.onNetTop(1) ? 1 : puck.onNetTop(-1) ? -1 : 0
+    this.onNetTimer = netSide !== 0 ? this.onNetTimer + dt : 0
+    if (netSide !== 0 && this.onNetTimer > 0.6) {
+      return {
+        reason: 'net',
+        dot: endZoneDot(netSide, zSideOf(puck.pos.z)),
+        againstTeam: this.world.lastTouchTeam ?? 0,
+      }
+    }
     const touch = this.world.lastTouchTeam
     if (touch === null) return null
 

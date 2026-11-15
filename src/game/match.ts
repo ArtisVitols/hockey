@@ -15,7 +15,7 @@ export type Phase =
   | 'game_over'
 
 export interface MatchEvent {
-  type: 'goal' | 'offside' | 'icing' | 'period_end' | 'period_start' | 'game_over' | 'puck_drop'
+  type: 'goal' | 'offside' | 'icing' | 'net' | 'period_end' | 'period_start' | 'game_over' | 'puck_drop'
   scoringTeam?: 0 | 1
 }
 
@@ -111,7 +111,7 @@ export class Match {
           this.onEvent?.({ type: 'period_end' })
           break
         }
-        const stop = this.rules.check()
+        const stop = this.rules.check(dt)
         if (stop) this.enterStoppage(stop)
         break
       }
