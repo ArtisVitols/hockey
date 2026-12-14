@@ -1,3 +1,5 @@
+import { chargeStep } from './release'
+import { command } from './preferences'
 import { Raycaster, Plane, Vector3, Vector2, type Camera } from 'three'
 import { emptyIntent, type PlayerIntent } from './intent'
 
@@ -8,9 +10,9 @@ export class KeyboardMouseInput {
   readonly intent: PlayerIntent = emptyIntent()
   // 0..1, grows while LMB held; consumed by the shot system on release
   shootCharge = 0
-  // true when the last LMB release was a quick tap (< 0.2 s)
-  private heldTime = 0
-  wasTap = false
+  // A release edge survives until the next simulation tick.
+  released = false
+  private pendingRelease = false
   private keys = new Set<string>()
   private queued = new Set<string>()
   private raycaster = new Raycaster()
@@ -23,32 +25,46 @@ export class KeyboardMouseInput {
 
   constructor(private camera: Camera) {
     window.addEventListener('keydown', (e) => {
-      if (e.repeat) return
-      this.keys.add(e.code)
-      this.queued.add(e.code)
-      if (e.code === 'KeyE') this.passQueued = true
-      if (e.code === 'Space') e.preventDefault()
+      if (e.repeat || (typeof document !== 'undefined' && document.querySelector('#menu:not(.hidden), #pause-menu:not(.hidden),dialog[open]'))) return
+      this.keys.add(command(e.code))
+      this.queued.add(command(e.code))
+      if (command(e.code) === 'KeyE') this.passQueued = true
+      if (command(e.code) === 'Space') e.preventDefault()
     })
-    window.addEventListener('keyup', (e) => this.keys.delete(e.code))
+    window.addEventListener('keyup', (e) => this.keys.delete(command(e.code)))
     window.addEventListener('pointermove', (e) => {
       this.mouseX = e.clientX
       this.mouseY = e.clientY
     })
     window.addEventListener('pointerdown', (e) => {
+      if (e.target instanceof Element && e.target.closest('button,select,input,dialog,.menu-card')) return
+      this.mouseX = e.clientX
+      this.mouseY = e.clientY
       if (e.button === 0) this.intent.shootHeld = true
       if (e.button === 2) this.passQueued = true
     })
     window.addEventListener('pointerup', (e) => {
-      if (e.button === 0) this.intent.shootHeld = false
+      if (e.button === 0 && this.intent.shootHeld) {
+        this.intent.shootHeld = false
+        this.pendingRelease = true
+      }
     })
     window.addEventListener('contextmenu', (e) => e.preventDefault())
-    window.addEventListener('blur', () => {
-      this.keys.clear()
-      this.intent.shootHeld = false
-    })
+    window.addEventListener('pointercancel', () => this.reset())
+    window.addEventListener('blur', () => this.reset())
+  }
+
+  reset() {
+    Object.assign(this.intent, emptyIntent(), { facing: undefined, stickAim: undefined, trackPuck: false })
+    this.shootCharge = 0
+    this.keys.clear()
+    this.queued.clear()
+    this.released = this.pendingRelease = this.passQueued = false
   }
 
   update(dt: number): void {
+    this.released = this.pendingRelease
+    this.pendingRelease = false
     const i = this.intent
     i.moveX = (this.keys.has('KeyD') ? 1 : 0) - (this.keys.has('KeyA') ? 1 : 0)
     i.moveZ = (this.keys.has('KeyS') ? 1 : 0) - (this.keys.has('KeyW') ? 1 : 0)
@@ -57,6 +73,9 @@ export class KeyboardMouseInput {
       i.moveX /= len
       i.moveZ /= len
     }
+    i.shotStyle = this.keys.has('KeyX') ? 'snap' : this.keys.has('KeyZ') ? 'backhand' : undefined
+    i.passStyle = this.keys.has('KeyB') ? 'bank' : this.keys.has('KeyV') ? 'saucer' : 'direct'
+    i.trackPuck = this.keys.has('KeyC')
     i.sprint = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight')
     i.passPressed = this.passQueued
     this.passQueued = false
@@ -67,15 +86,7 @@ export class KeyboardMouseInput {
     i.dekeDir = this.queued.has('KeyQ') ? (i.moveZ < 0 ? -1 : 1) : 0
     this.queued.clear()
 
-    // charge while held (full charge after 0.8 s); track hold time so a
-    // quick tap can fire a wrist shot instead of a feeble slap shot
-    if (i.shootHeld) {
-      this.heldTime += dt
-      this.shootCharge = Math.min(1, this.shootCharge + dt / 0.8)
-    } else {
-      this.wasTap = this.heldTime > 0 && this.heldTime < 0.2
-      this.heldTime = 0
-    }
+    if (i.shootHeld) this.shootCharge = chargeStep(this.shootCharge, dt)
 
     // mouse ray → ice plane aim point
     this.ndc.set((this.mouseX / window.innerWidth) * 2 - 1, -(this.mouseY / window.innerHeight) * 2 + 1)

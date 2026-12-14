@@ -27,7 +27,13 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
       - run: npm run build
+      - run: ./node_modules/.bin/playwright-core install --with-deps chromium
+      - run: node tools/check-smoke.mjs
+      - run: node tools/run-smoke.mjs
+      - run: node tools/preview.mjs
       - uses: actions/configure-pages@v5
         with:
           enablement: true

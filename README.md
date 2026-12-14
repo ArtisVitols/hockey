@@ -10,7 +10,7 @@ A 3D ice hockey game that runs in the browser. Three.js (WebGPU with WebGL2 fall
 - Regulation international (IIHF) rink — 61×30 m, rulebook ice markings, regulation goals and sticks
 - Full arena: white dasher boards with sponsor panels, puck scuffs and yellow kickplate; thousands of instanced fans in home/away ends who jump to their feet on goals; real CC0 PBR surface textures (rubber floor, concrete bowl, jersey weave, wood sticks)
 - Solid goal frames: skaters can't skate through the net, pucks only enter through the mouth, and a puck on top of the net is whistled dead
-- Full 5v5 with faceoffs, offside, icing, periods, overtime
+- 5v5 regulation, timed faceoffs, delayed offside, icing, one 3v3 sudden-death overtime and alternating shootout rounds
 - Wrist shots, charged slap shots, poke checks, body checks with knockdowns, dekes, pull-goalie
 - Rigged human player models (Mixamo-skeleton mannequins in team gear) with authored skating strides, hockey stops, falls + get-ups; goalies with butterfly saves
 - Team AI with real positional systems (attack triangle, d-zone box coverage, 1-2-2 forecheck, boards breakout) and three difficulties
@@ -51,12 +51,12 @@ Two schemes, selectable in the menu (the **CONTROLS GUIDE** button in the main m
 
 Both schemes: **F9** pull goalie (F10 for P2 in 2-player), **Esc** options menu (pause, camera view, difficulty, controls). The camera choice is remembered between sessions. Under the Vertical camera, movement keys are screen-relative (up = up-ice).
 
-Player 2 (gamepad): left stick skate, right stick aim, RT/A shoot, LB/X pass, L3/LT sprint.
+Player 2 (gamepad): left stick skate, right stick aim, RT/A shoot, LB/X pass, L3/LT sprint, B poke, B with D-pad left/right deke, R3 check, RB track puck, Y switch.
 
 ## Development
 
 ```bash
-npm install
+npm ci
 npm run dev        # dev server at localhost:5173
 npm test           # unit tests: rules, faceoffs, targeting, net physics (vitest)
 npm run typecheck
@@ -74,7 +74,7 @@ node tools/passrate.mjs       # AI-vs-AI pass completion rate
 node tools/pausecam.mjs       # pause menu + camera-view input remap
 ```
 
-The e2e tools play against the live AI, so individual assertions can fail on unlucky runs — rerun before treating a failure as real.
+For the full local browser gate stop the development server, install the locked browser with `./node_modules/.bin/playwright-core install chromium`, then run `node tools/check-smoke.mjs`, `node tools/preview.mjs` after building, and `node tools/run-smoke.mjs`. Preserve failing logs and seed numbers. See [TESTING.md](TESTING.md) for extended cohorts and hardware checks.
 
 URL params: `?webgl=1` force WebGL2 · `?menu=0` skip menu · `?ai=1` AI demo · `?controls=classic` classic scheme · `?camview=broadcast|close|vertical` camera view · `?cam=x,y,z` debug orbit camera · `?frames=N` stop after N frames · `?difficulty=easy|medium|hard` · `?period=seconds`
 
@@ -83,3 +83,37 @@ URL params: `?webgl=1` force WebGL2 · `?menu=0` skip menu · `?ai=1` AI demo ·
 Surface textures from [ambientCG](https://ambientcg.com) (CC0) — see `public/assets/textures/CREDITS.md`. Player mannequin: Xbot (three.js examples).
 
 Deployment: every push to `main` builds and publishes to GitHub Pages via `.github/workflows/deploy.yml`.
+
+## Exhibition update
+
+Pick two different clubs from Glacier, Northbank, Aurora and Forge. Standard enforces offside and icing. Arcade skips those two whistles. Open Gameplay, audio & graphics to adjust master, crowd, music and effect volumes or select Auto, Low, Medium or High quality. These settings and the matchup are saved in this browser.
+
+- Tap F just before the puck drops for a better chance at the draw. Player two uses the pass button. Early taps use up the attempt.
+- R switches skaters without possession. Classic also supports S, and player two can use Y.
+- Release a shot during the last 0.32 seconds of a targeted pass to queue a one-timer. The receiver must actually collect the pass.
+- A green ring signals control of the puck. A thin dark marker follows a loose puck.
+- Escape opens live settings, restart and exit. The final screen keeps the match totals visible until you select Rematch or Main Menu. Shots count attempts, completed passes count targeted receptions, and control time excludes loose pucks.
+
+For an extended simulation run, use `VITE_GAMES=30 npm test -- --reporter=verbose --silent=false` on Linux or macOS. This plays 30 seeded games per difficulty with 30-second periods and overtime. With the development server running, `node tools/exhibition.mjs` checks team selection, restart, game completion and rematch in Chromium.
+
+### Draws, protection and practice
+
+Press **F** just before the puck drops. Hold a lateral direction to sweep it toward that wing. A neutral win gives your center a pickup advantage. P2 uses the pass button for draws. Hold **C** or **RB** to track the puck or shield it in traffic. Release movement to allow automatic switching during pursuit. F9 and F10 trade a goalie for an extra skater during regulation.
+
+Select a practice drill in the menu. **T** restores the current setup and **N** advances to the next of ten mirrored shooting lanes. The guarded slot uses the live goalie. In practice the right stick aims from the puck and RT or A releases a shot. Press Escape to return through the pause menu.
+
+Hold **B** during a targeted pass to bank off the nearer long board or **V** to lift the pass over sticks. On a controller hold D-pad left or up respectively. Bank routes that would strike a rounded corner fall back to a direct pass.
+
+Hold **X** for a snap shot or **Z** for a backhand while shooting. On pad hold D-pad right or down. A backhand draws the stick across the body and needs more preparation than a wrist shot. Queue a shot within 0.32 s before the intended reception for a one-timer. Shot stabilization halves extra aim spread from skating speed, pressure and body angle.
+
+### Match and recovery guide
+
+For exhibition select one player against the CPU or two players with a standard gamepad for the away side. Choose Easy, Medium or Hard and 1, 3 or 5 minutes per period. Watch AI Demo gives both teams to the computer. Choose Training for free skate, open net, guarded slot, breakaway or passing. Shootout starts a standalone contest against the CPU. Each side gets up to three attempts with an early clinch, then paired sudden death. In exhibition a shootout win adds one deciding goal after a tied overtime.
+
+In Standard, retreat across the attacking blue line when prompted to tag up. Touching the puck too early stops play. An empty net gives you a sixth skater. Press the same goalie key again to restore coverage. Overtime uses three skaters per side.
+
+Use Tab and Enter or the D-pad and A to navigate. Left and right adjust selections and ranges. B returns from the controls guide or cancels confirmation. Start pauses play. In Gameplay, audio & graphics, select a default key and activate its binding to change it. When a new key is already assigned, the two commands swap. Dead zone filters stick drift and sensitivity adjusts movement. High contrast emphasizes the puck and reduced motion limits camera effects. Settings use browser storage.
+
+If a controller disconnects, reconnect it, release the buttons and triggers, then press again. If controls are misassigned, remap them in settings. Clearing site data resets all local preferences. If startup stalls, reload with `?webgl=1` and try Low quality. A failed mannequin load uses the procedural rig. Click a control to enable browser audio. The hosted version can differ from this working tree.
+
+The sweater graphics, stick and rink effects and Web Audio score are generated by project code. No new external art or sound files are required.

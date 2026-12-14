@@ -13,7 +13,20 @@ export class Puck {
   readonly vel = new Vector3()
   onBoardHit: ((speed: number, x: number, z: number) => void) | null = null
 
+  onMesh?: (x:number,y:number,z:number,speed:number)=>void
+  onPost?: () => void
+
   step(dt: number): void {
+    // Limit travel near goal frames so fast shots cannot skip a post.
+    const distance = this.vel.length() * dt
+    const n = Math.abs(Math.abs(this.pos.x) - GOAL.lineX) < distance + 0.15
+      ? Math.max(1, Math.ceil(distance / 0.04)) : 1
+    const { x, y, z } = this.pos
+    for (let i = 0; i < n; i++) this.integrate(dt / n)
+    this.prevPos.set(x, y, z)
+  }
+
+  private integrate(dt: number): void {
     this.prevPos.copy(this.pos)
 
     const airborne = this.pos.y > PUCK.height / 2 + 0.001
@@ -38,26 +51,13 @@ export class Puck {
       if (Math.abs(this.vel.y) < 0.4) this.vel.y = 0
     }
 
-    // goal posts (vertical cylinders at the goal mouth)
-    for (const sx of [-1, 1]) {
-      for (const sz of [-1, 1]) {
-        const px = sx * GOAL.lineX
-        const pz = (sz * GOAL.width) / 2
-        const dx = this.pos.x - px
-        const dz = this.pos.z - pz
-        const d = Math.hypot(dx, dz)
-        const minD = GOAL.postRadius + PUCK.radius
-        if (d < minD && d > 1e-6 && this.pos.y < GOAL.height) {
-          const nx = dx / d
-          const nz = dz / d
-          this.pos.x = px + nx * minD
-          this.pos.z = pz + nz * minD
-          const vn = this.vel.x * nx + this.vel.z * nz
-          if (vn < 0) {
-            this.vel.x -= 1.8 * vn * nx
-            this.vel.z -= 1.8 * vn * nz
-          }
-        }
+    // Sweep each cylinder in its perpendicular plane. A shallow graze
+    // can enter and leave the tube even within one integration substep.
+    if (Math.abs(Math.abs(this.pos.x)-GOAL.lineX)<0.15) {
+      const px=Math.sign(this.pos.x)*GOAL.lineX
+      if (Math.abs(this.pos.z)<=GOAL.width/2) this.frameContact(px,GOAL.height,'y',dt)
+      if (this.pos.y<GOAL.height && Math.abs(this.pos.z)>GOAL.width/2-0.15) {
+        this.frameContact(px,Math.sign(this.pos.z)*GOAL.width/2,'z',dt)
       }
     }
 
@@ -104,11 +104,13 @@ export class Puck {
         const backX = GOAL.lineX + GOAL.depth - PUCK.radius
         if (p.x * side > backX) {
           p.x = side * backX
+          if (side*this.vel.x>1) this.onMesh?.(p.x,p.y,p.z,this.vel.length())
           this.vel.x *= -0.2
         }
         const sideZ = GOAL.width / 2 - PUCK.radius
         if (Math.abs(p.z) > sideZ) {
           p.z = Math.sign(p.z) * sideZ
+          if (Math.sign(p.z)*this.vel.z>1) this.onMesh?.(p.x,p.y,p.z,this.vel.length())
           this.vel.z *= -0.2
         }
       } else if (this.onNetTop(side)) {
@@ -138,6 +140,29 @@ export class Puck {
         if (-vn > 2.5) this.onBoardHit?.(-vn, this.pos.x, this.pos.z)
       }
     }
+  }
+
+  private frameContact(cx:number,cy:number,axis:'y'|'z',dt:number) {
+    const radius=GOAL.postRadius+PUCK.radius
+    const x=this.prevPos.x-cx, y=this.prevPos[axis]-cy
+    const dx=this.pos.x-this.prevPos.x, dy=this.pos[axis]-this.prevPos[axis]
+    const approach=x*dx+y*dy
+    const speed2=dx*dx+dy*dy
+    if(approach>=0 || speed2<1e-14) return
+    const disc=approach*approach-speed2*(x*x+y*y-radius*radius)
+    if(disc<0) return
+    const t=Math.max(0,(-approach-Math.sqrt(disc))/speed2)
+    if(t>1) return
+    const length=Math.hypot(x+t*dx,y+t*dy)
+    if(length<1e-9) return
+    const nx=(x+t*dx)/length, ny=(y+t*dy)/length
+    const vn=this.vel.x*nx+this.vel[axis]*ny
+    if(vn>=0) return
+    this.vel.x-=1.8*vn*nx
+    this.vel[axis]-=1.8*vn*ny
+    this.pos.x=cx+radius*nx+this.vel.x*dt*(1-t)
+    this.pos[axis]=cy+radius*ny+this.vel[axis]*dt*(1-t)
+    this.onPost?.()
   }
 
   // puck sitting on the top netting of goal `side` (out of reach: whistle)

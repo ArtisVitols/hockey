@@ -12,7 +12,7 @@ import {
   Vector3,
 } from 'three'
 import { MeshStandardNodeMaterial } from 'three/webgpu'
-import { float, hash, instanceIndex, positionLocal, sin, time, uniform, vec3 } from 'three/tsl'
+import { float, hash, instanceIndex, positionLocal, sin, uniform, vec3 } from 'three/tsl'
 import { RINK } from '../config'
 import { TEAMS } from '../game/teams'
 import { surfaceTexture } from '../core/textures'
@@ -28,6 +28,9 @@ const _s = new Vector3()
 export interface Crowd {
   group: Group
   // 0 = seated idle sway, 1 = on their feet jumping (goal celebrations)
+  setTime(seconds: number): void
+  refreshClubs(): void
+  setDensity(fraction:number):void
   setExcitement(level: number): void
 }
 
@@ -36,6 +39,7 @@ export interface Crowd {
 // vertex shader from a per-instance hash, so the CPU never touches them.
 export function buildCrowd(): Crowd {
   const group = new Group()
+  const time = uniform(0)
   const excitement = uniform(0)
 
   // rot chosen so local +back points away from the rink
@@ -92,6 +96,7 @@ export function buildCrowd(): Crowd {
 
   const m = new Matrix4()
   const color = new Color()
+  const allegiance = new Uint8Array(people.length)
   const home = TEAMS[0].colors.jersey
   const away = TEAMS[1].colors.jersey
   const neutrals = [0x2c3444, 0x3d3d44, 0x5a5f6a, 0xd8d8dc, 0x1a1c22, 0x6b4a3a, 0x37415a]
@@ -116,6 +121,7 @@ export function buildCrowd(): Crowd {
     heads.setMatrixAt(i, m)
     // jerseys: fans favor their half's team, plus plenty of street clothes
     const r = Math.random()
+    if (r < 0.55) allegiance[i] = (r < 0.45) === (p.x < 0) ? 1 : 2
     const fav = p.x < 0 ? home : away
     const other = p.x < 0 ? away : home
     color.setHex(r < 0.45 ? fav : r < 0.55 ? other : neutrals[Math.floor(Math.random() * neutrals.length)]!)
@@ -169,6 +175,17 @@ export function buildCrowd(): Crowd {
 
   return {
     group,
+    setDensity(fraction) { heads.count = torsos.count = Math.round(people.length*fraction) },
+    refreshClubs() {
+      for (let i=0;i<allegiance.length;i++) {
+        const club = allegiance[i]!
+        if (!club) continue
+        color.setHex(TEAMS[club-1]!.colors.jersey)
+        torsos.setColorAt(i,color.offsetHSL(0,0,(i%11-5)*0.008))
+      }
+      if (torsos.instanceColor) torsos.instanceColor.needsUpdate = true
+    },
+    setTime(seconds) { time.value = seconds },
     setExcitement(level: number) {
       excitement.value = Math.max(0, Math.min(1, level))
     },

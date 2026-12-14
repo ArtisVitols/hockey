@@ -1,6 +1,8 @@
+import { confirmChange } from './navigation'
+import { drills } from '../game/practice'
 import type { CameraMode } from '../render/followCamera'
 
-export type GameMode = '1p' | '2p' | 'demo'
+export type GameMode = '1p' | '2p' | 'demo' | 'practice' | 'shootout'
 export type ControlScheme = 'mouse' | 'classic'
 
 export interface MenuResult {
@@ -44,6 +46,13 @@ function controlsSections(): string {
         ${row(key('Q'), 'Deke — quick sidestep with the puck')}
         ${row(key('Shift', true), 'Sprint')}
         <div class="ctl-head">Game</div>
+        ${row(key('F'), 'Time the faceoff just before the drop')}
+        ${row(key('C'), 'Hold to face the puck while skating')}
+        ${row(key('R'), 'Switch without possession')}
+        ${row(key('F'), 'Time the draw · hold a side to sweep')}
+        ${row(key('X') + key('Z'), 'Hold X for snap or Z for backhand while shooting')}
+        ${row(key('B') + key('V'), 'Hold B to bank or V to lift a targeted pass')}
+        ${row(key('C'), 'Track puck / shield in traffic')}
         ${row(key('F9'), 'Pull your goalie (empty net) / send back')}
         ${row(key('Esc'), 'Pause')}
       </div>
@@ -64,6 +73,13 @@ function controlsSections(): string {
         ${row(`${key('Space', true)} ${OR} ${key('W')}`, 'Body check')}
         <div class="ctl-head">Always</div>
         ${row(`${key('E')} ${OR} ${key('Shift', true)}`, 'Sprint')}
+        ${row(key('F'), 'Time the faceoff just before the drop')}
+        ${row(key('C'), 'Hold to face the puck while skating')}
+        ${row(key('R'), 'Switch without possession')}
+        ${row(key('F'), 'Time the draw · hold a side to sweep')}
+        ${row(key('X') + key('Z'), 'Hold X for snap or Z for backhand while shooting')}
+        ${row(key('B') + key('V'), 'Hold B to bank or V to lift a targeted pass')}
+        ${row(key('C'), 'Track puck / shield in traffic')}
         ${row(key('F9'), 'Pull your goalie / send back')}
         ${row(key('Esc'), 'Pause')}
       </div>
@@ -84,7 +100,8 @@ function controlsSections(): string {
           <circle cx="312" cy="82" r="9"/>
           <circle cx="292" cy="102" r="9"/>
         </g>
-        <text x="272" y="86" fill="#ff8a96" font-size="10" text-anchor="middle" font-weight="bold">X</text>
+        <text x="292" y="66" fill="#ffd166" font-size="10" text-anchor="middle">Y</text>
+        <text x="272" y="86"  fill="#ff8a96" font-size="10" text-anchor="middle" font-weight="bold">X</text>
         <text x="292" y="106" fill="#7fdb8a" font-size="10" text-anchor="middle" font-weight="bold">A</text>
         <rect x="70" y="12" width="52" height="12" rx="6" fill="#0d1119" stroke="#ff8a96" stroke-width="2"/>
         <rect x="238" y="12" width="52" height="12" rx="6" fill="#0d1119" stroke="#7fdb8a" stroke-width="2"/>
@@ -98,6 +115,11 @@ function controlsSections(): string {
         <text x="264" y="9" fill="#7fdb8a" font-size="10" text-anchor="middle">RT · SHOOT</text>
       </svg>
       <div class="ctl-rows">
+        ${row(key('RB'), 'Hold to face the puck while skating')}
+        ${row(key('Y'), 'Switch without possession')}
+        ${row(key('B'), 'Poke check · hold D-pad left/right with B to deke')}
+        ${row(key('R3'), 'Body check')}
+        ${row(key('LB'), 'Time the faceoff just before the drop')}
         ${row('Left stick', 'Skate')}
         ${row('Right stick', 'Aim (relative to your skater)')}
         ${row(`RT ${OR} A`, 'Shoot — hold to charge, release to fire')}
@@ -112,7 +134,7 @@ function controlsSections(): string {
 
 const HELP: Record<ControlScheme, string> = {
   mouse:
-    'WASD skate · mouse aim · hold LMB slap shot, tap LMB wrist shot · E / RMB pass to teammate you point at · F poke · Space body check · Q deke · Shift sprint · F9 pull goalie · Esc pause',
+    'F before puck drop · WASD skate · R switch · mouse aim · hold LMB slap shot, tap LMB wrist shot · E / RMB pass to teammate you point at · F poke · Space body check · Q deke · Shift sprint · F9 pull goalie · Esc pause',
   classic:
     'Arrows skate · with puck: S pass, D wrist shot, hold Space/W slap shot, A deke · without: S switch, D poke, Space/W body check · E/Shift sprint · F9 pull goalie · Esc pause',
 }
@@ -153,6 +175,11 @@ export class Menu {
           <button class="big" data-mode="2p">2 PLAYERS <small>(P2: gamepad)</small></button>
           <button class="big ghost" data-mode="demo">WATCH AI DEMO</button>
         </div>
+        <div class="fixture">
+          <select id="drill" aria-label="Training drill">${Object.entries(drills).map(([v,label])=>`<option value="${v}">${label}</option>`).join('')}</select>
+          <button data-mode="practice">TRAINING</button>
+          <button data-mode="shootout">SHOOTOUT</button>
+        </div>
         <p class="menu-help">${HELP.mouse}</p>
         <button class="link" data-action="show-controls">CONTROLS GUIDE</button>
       </div>
@@ -181,6 +208,9 @@ export class Menu {
         const guide = this.root.querySelector<HTMLElement>('.controls-card')!
         main.hidden = action === 'show-controls'
         guide.hidden = action === 'back'
+        const focus = main.hidden ? guide.querySelector<HTMLElement>('.ctl-tabs .sel') :
+          main.querySelector<HTMLElement>('[data-action=show-controls]')
+        focus?.focus()
         return
       }
 
@@ -263,6 +293,7 @@ export class PauseMenu {
         </div>
         <div class="menu-start">
           <button class="big" data-action="resume">RESUME</button>
+          <button id="restart">RESTART</button>
           <button class="big ghost" data-action="exit">EXIT TO MENU</button>
         </div>
       </div>`
@@ -273,7 +304,7 @@ export class PauseMenu {
       if (!btn) return
       const action = btn.getAttribute('data-action')
       if (action === 'resume') return this.onResume?.()
-      if (action === 'exit') return this.onExit?.()
+      if (action === 'exit') return confirmChange('EXIT TO MENU',()=>this.onExit?.())
       const group = btn.parentElement?.getAttribute('data-group')
       if (!group) return
       for (const b of btn.parentElement!.querySelectorAll('button')) b.classList.remove('sel')

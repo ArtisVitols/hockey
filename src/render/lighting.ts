@@ -14,7 +14,7 @@ import { RINK } from '../config'
 
 // Broadcast-style rig: procedural arena environment map for IBL (light banks
 // reflect in the ice), one shadow-casting key light, emissive fixture meshes.
-export function setupLighting(scene: Scene): void {
+export function setupLighting(scene: Scene): DirectionalLight {
   const env = makeArenaEnvironment()
   scene.environment = env
   scene.environmentIntensity = 0.85
@@ -38,6 +38,7 @@ export function setupLighting(scene: Scene): void {
   scene.add(new HemisphereLight(0xdfe8f5, 0x2a3038, 0.4))
 
   scene.add(buildLightFixtures())
+  return key
 }
 
 // Emissive light-bank meshes above the rink — their glow is what the planar

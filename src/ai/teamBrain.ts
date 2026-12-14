@@ -1,9 +1,9 @@
-import { GOAL } from '../config'
+import { GOAL, RINK } from '../config'
 import type { World } from '../physics/world'
 import type { SkaterBody } from '../physics/skaterBody'
 import type { PlayerIntent } from '../input/intent'
 import { steerToward, stop } from './steering'
-import { decideCarrier, type Difficulty } from './skaterBrain'
+import { decideCarrier, type CarrierAction, type Difficulty } from './skaterBrain'
 import {
   teamState,
   roleTarget,
@@ -15,17 +15,28 @@ import {
 } from './positioning'
 
 // Index order in `skaters` matches game/teams SKATER_ROLES: C, LW, RW, D1, D2.
-const ROLES: SkaterRole[] = ['C', 'LW', 'RW', 'D1', 'D2']
+const ROLES: SkaterRole[] = ['C', 'LW', 'RW', 'D1', 'D2', 'C']
 
 // Team tactical brain: classifies the situation (offense / breakout /
 // advance / defense / forecheck / neutral), sends every skater to his
 // system position, and picks a role-appropriate puck pursuer.
 export class TeamBrain {
-  onShot: ((shooter: SkaterBody) => void) | null = null
-  onPoke: ((poker: SkaterBody) => void) | null = null
+  challenger?: SkaterBody
+  slotGuard?: SkaterBody
+  lateMargin = 0
+  tagUp = false
+  enforceEntry = true
+  private targets: Pt[] = []
+  private formationTimer = 0
+  private formationState?: TeamState
+  private route?: Extract<CarrierAction, {kind:'carry'}>
+  private carrier?: SkaterBody
   private decisionTimer = 0
+  private routePressured = false
   // per-skater delay between poke attempts (120 Hz steps would otherwise
   // strip every carrier the instant the cooldown expires)
+  private observedOwner: SkaterBody | null = null
+  private challengeDelay = 0
   private pokeTimers = new Map<SkaterBody, number>()
   // sticky tactical state: passes in flight briefly have no owner, which
   // must not yo-yo the whole formation between systems
@@ -39,13 +50,29 @@ export class TeamBrain {
     private world: World,
     private attackDirOf: () => 1 | -1,
     public diff: Difficulty,
-    seed = 1,
+    private seed = 1,
   ) {
-    let s = seed
-    this.rand = () => {
+    this.rand = this.createRandom()
+  }
+
+  private createRandom() {
+    let s = this.seed
+    return () => {
       s = (s * 1103515245 + 12345) & 0x7fffffff
       return s / 0x7fffffff
     }
+  }
+
+  reset() {
+    this.rand = this.createRandom()
+    this.challenger = this.slotGuard = undefined
+    this.pokeTimers.clear()
+    this.observedOwner = null
+    this.challengeDelay = 0
+    this.carrier = this.route = this.formationState = undefined
+    this.decisionTimer = this.formationTimer = this.stateTimer = 0
+    this.state = 'neutral'
+    this.tagUp = false
   }
 
   update(dt: number, playing: boolean, excluded: SkaterBody | null): void {
@@ -62,6 +89,12 @@ export class TeamBrain {
     const a = this.attackDirOf()
     const puck = this.world.puck
     const owner = this.world.possession.owner
+    if (owner !== this.observedOwner) {
+      this.observedOwner = owner
+      this.challengeDelay = this.diff.reaction
+    }
+    this.challengeDelay -= dt
+    if (owner !== this.carrier) this.route = undefined
     const ownerTeam = owner ? this.world.teamOf.get(owner) : undefined
     const possessionTeam = ownerTeam === undefined ? null : ownerTeam
     const rawState = teamState(possessionTeam, this.team, puck.pos.x * a)
@@ -82,12 +115,56 @@ export class TeamBrain {
     this.decisionTimer -= dt
 
     const chaser = this.pickChaser(state, a, excluded)
+    this.challenger = chaser ?? undefined
+    // Assign the weak-side defender to the low slot. If the nearest D
+    // crossed over to pressure, the remaining defender takes that job.
+    let guard: SkaterBody | undefined
+    if (state === 'defense') {
+      const weak = puck.pos.z > 0 ? 3 : 4
+      for (const index of [weak,7-weak,0,2,1]) {
+        const candidate = this.skaters[index]
+        if (candidate && candidate !== excluded && candidate !== chaser && candidate.stunTimer <= 0) {
+          guard = candidate
+          break
+        }
+      }
+    }
+    this.slotGuard = guard
 
     // system positions for everyone, with anti-overlap
-    const targets: Pt[] = this.skaters.map((_, idx) =>
-      roleTarget(ROLES[idx]!, state, puck.pos.x, puck.pos.z, a),
-    )
-    repelTargets(targets)
+    this.formationTimer -= dt
+    if (this.targets.length !== this.skaters.length || this.formationTimer <= 0 || this.formationState !== state) {
+      this.formationState = state
+      this.formationTimer = this.diff.reaction * 0.3
+      this.targets = this.skaters.map((_, idx) => {
+        const target = roleTarget(ROLES[idx]!, state, puck.pos.x, puck.pos.z, a)
+        if (idx === 5) {
+          target.x = puck.pos.x - 4*a
+          target.z = puck.pos.z > 0 ? -5 : 5
+        }
+        if (state === 'offense' && idx < 3) {
+          // Slide into space on the open side of a nearby marker.
+          for (const opponent of this.world.skaters) {
+            if (this.world.teamOf.get(opponent) === this.team) continue
+            const gap = Math.hypot(target.x - opponent.pos.x, target.z - opponent.pos.z)
+            if (gap < 3) target.z += (target.z >= opponent.pos.z ? 1 : -1) * (3 - gap) * 0.6
+          }
+          target.z = Math.max(-12, Math.min(12, target.z))
+        }
+        if (state === 'defense' && idx >= 3 && target.z * puck.pos.z > 0) {
+          target.x += (puck.pos.x - target.x) * 0.18
+          target.z += (puck.pos.z - target.z) * 0.22
+        }
+        return target
+      })
+      repelTargets(this.targets)
+    }
+    const targets = this.targets
+
+    const blue = RINK.blueLineFromCenter
+    const entering = this.enforceEntry && puck.pos.x * a <= blue &&
+      (ownerTeam === this.team || (!owner && this.world.lastTouchTeam === this.team))
+    const trapped = entering && this.skaters.some(b => b !== owner && b.pos.x * a > blue + 0.42)
 
     this.skaters.forEach((s, idx) => {
       if (s === excluded) return
@@ -96,6 +173,19 @@ export class TeamBrain {
       intent.shootHeld = false
       intent.passPressed = false
 
+      // Brake before the line, including during a lead pass. Once flagged,
+      // all attackers must clear before resuming pursuit.
+      const forward = Math.max(0, s.vel.x * a)
+      const stopping = forward * forward / 32 + forward * 0.08
+      if (this.tagUp || (entering && owner !== s && s.pos.x * a + stopping >= blue - 0.5)) {
+        const retreat = Math.max(0.5, s.pos.x * a - blue + 1.4)
+        steerToward(intent, s, s.pos.x - a * retreat, s.pos.z)
+        return
+      }
+      if (owner === s && trapped && s.pos.x * a > blue - 4.5) {
+        steerToward(intent, s, a * (blue - 4), s.pos.z * 0.65)
+        return
+      }
       if (owner === s) {
         this.driveCarrier(s, ROLES[idx]!, state, intent, a)
         return
@@ -105,7 +195,7 @@ export class TeamBrain {
       // leading it further when it's farther away
       if (this.world.passTarget === s) {
         const dist = Math.hypot(puck.pos.x - s.pos.x, puck.pos.z - s.pos.z)
-        const lead = Math.min(0.6, 0.2 + dist * 0.04)
+        const lead = Math.min(0.48, dist / Math.max(8, Math.hypot(puck.vel.x, puck.vel.z)))
         steerToward(intent, s, puck.pos.x + puck.vel.x * lead, puck.pos.z + puck.vel.z * lead, false)
         return
       }
@@ -116,13 +206,21 @@ export class TeamBrain {
         steerToward(intent, s, puck.pos.x + puck.vel.x * 0.25, puck.pos.z + puck.vel.z * 0.25, true)
         const pokeTimer = (this.pokeTimers.get(s) ?? 0) - dt
         this.pokeTimers.set(s, pokeTimer)
-        if (owner && pokeTimer <= 0 && Math.hypot(puck.pos.x - s.pos.x, puck.pos.z - s.pos.z) < 1.5) {
+        if (owner && this.challengeDelay <= 0 && pokeTimer <= 0 && Math.hypot(puck.pos.x - s.pos.x, puck.pos.z - s.pos.z) < 1.5) {
           this.pokeTimers.set(s, 1.2 + this.rand() * 0.8)
-          if (this.world.pokeCheck(s)) this.onPoke?.(s)
+          if (this.world.teamOf.get(owner) !== this.team && s.vel.length() > 5 && this.rand() < 0.32) {
+            this.world.bodyCheck(s)
+          } else this.world.pokeCheck(s)
         }
         return
       }
 
+      if (s === guard) {
+        const x = -a*(GOAL.lineX-1.9)
+        const z = Math.max(-1.25,Math.min(1.25,-puck.pos.z*0.18))
+        steerToward(intent,s,x,z,Math.abs(s.pos.x-x)>6)
+        return
+      }
       const t = targets[idx]!
       // sprint when out of position (harder during transitions so D reach
       // the points while the zone is still established)
@@ -144,7 +242,9 @@ export class TeamBrain {
       for (const i of indices) {
         const s = this.skaters[i]!
         if (s === excluded || s.stunTimer > 0) continue
-        const d = Math.hypot(s.pos.x - puck.pos.x, s.pos.z - puck.pos.z)
+        const lead = 0.38 - this.diff.reaction * 0.45
+        const d = Math.hypot(s.pos.x - puck.pos.x + (s.vel.x - puck.vel.x) * lead,
+          s.pos.z - puck.pos.z + (s.vel.z - puck.vel.z) * lead)
         if (d < bestD) {
           bestD = d
           best = s
@@ -153,7 +253,7 @@ export class TeamBrain {
       return best
     }
     const FORWARDS = [0, 1, 2]
-    const DEFENSE = [3, 4]
+    const DEFENSE = this.skaters.length === 3 ? [2, 1] : [3, 4]
 
     if (wePossess) {
       // loose-rebound insurance only: no chaser while a teammate carries
@@ -186,17 +286,19 @@ export class TeamBrain {
     intent: PlayerIntent,
     a: 1 | -1,
   ): void {
-    if (this.decisionTimer > 0) {
-      // between decisions: keep flowing toward the net (forwards) or hold
-      // the point (D in the offensive zone)
-      if ((role === 'D1' || role === 'D2') && state === 'offense') {
-        const t = roleTarget(role, 'offense', this.world.puck.pos.x, this.world.puck.pos.z, a)
-        steerToward(intent, carrier, t.x, t.z, false)
-      } else {
-        steerToward(intent, carrier, a * GOAL.lineX * 0.85, carrier.pos.z * 0.5, true)
+    if (carrier.stunTimer>0 || this.world.preparingShot(carrier)) return
+    const pressured = this.world.skaters.some(b => this.world.teamOf.get(b) !== this.team &&
+      b.stunTimer <= 0 && b.pos.distanceToSquared(carrier.pos) < 2.4**2)
+    if (this.decisionTimer > 0 && this.routePressured === pressured) {
+      if (this.route && this.carrier === carrier) {
+        steerToward(intent, carrier, this.route.tx, this.route.tz, this.route.sprint)
+        return
       }
-      return
+      // A new receiver should not inherit another skater's route or cooldown.
     }
+    this.routePressured = pressured
+    this.carrier = carrier
+    this.route = undefined
     this.decisionTimer = this.diff.reaction
 
     const mates = this.skaters.filter((s) => s !== carrier)
@@ -204,18 +306,19 @@ export class TeamBrain {
       const t = this.world.teamOf.get(s)
       return t !== undefined && t !== this.team
     })
-    const action = decideCarrier(carrier, role, state, mates, opponents, a, this.diff, this.rand)
+    const action = decideCarrier(carrier, role, state, mates, opponents, a, this.diff, this.rand, this.lateMargin)
 
     switch (action.kind) {
-      case 'shoot':
-        this.world.shoot(carrier, action.tx, action.tz, action.charge)
-        this.onShot?.(carrier)
+      case 'shoot': {
+        const kind = pressured ? 'snap' : action.charge < 0.6 ? 'wrist' : 'slap'
+        this.world.prepare(carrier,kind,action.tx,action.tz,action.charge)
         break
+      }
       case 'pass':
         this.world.passTo(carrier, action.to)
-        this.onShot?.(carrier)
         break
       case 'carry':
+        this.route = action
         steerToward(intent, carrier, action.tx, action.tz, action.sprint)
         break
     }

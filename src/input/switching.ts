@@ -1,68 +1,73 @@
 import type { SkaterBody } from '../physics/skaterBody'
 import type { World } from '../physics/world'
 
-// Chooses which skater the human controls: the team possessor if any,
-// otherwise the nearest teammate to the puck (with hysteresis so control
-// doesn't flicker between two equidistant skaters).
+const MANUAL_PIN = 1.5
+const AUTO_PIN = 1
+const HYSTERESIS = 0.55
+
+// Project both trajectories. A skater already moving the wrong way has to
+// brake before challenging. Avoid abandoning the slot for marginal gains.
+function cost(s: SkaterBody, world: World, defend: number) {
+  if (s.stunTimer > 0) return Infinity
+  const { pos, vel } = world.puck
+  const lead = Math.min(0.35, Math.hypot(pos.x-s.pos.x,pos.z-s.pos.z)/18 + 0.08)
+  const dx = pos.x - s.pos.x + (vel.x - s.vel.x) * lead
+  const dz = pos.z - s.pos.z + (vel.z - s.vel.z) * lead
+  const behind = defend && pos.x * defend > 8 && (s.pos.x - pos.x)*defend < -1
+  return Math.hypot(dx,dz) + (behind ? 2 : 0)
+}
+
 export class PlayerSwitcher {
   current: SkaterBody
-  // manual selection stays pinned briefly so auto logic doesn't undo it
   private pinTimer = 0
+  private manual = false
 
-  constructor(private team: SkaterBody[]) {
+  constructor(private team: SkaterBody[], private defendsOf?: () => number) {
     this.current = team[0]!
   }
 
-  update(world: World, dt = 0): SkaterBody {
+  reset() {
+    this.pinTimer = 0
+    this.manual = false
+    this.current = this.team[0]!
+    return this.current
+  }
+
+  update(world: World, dt = 0, steering = false): SkaterBody {
     this.pinTimer = Math.max(0, this.pinTimer - dt)
     const owner = world.possession.owner
     if (owner && this.team.includes(owner)) {
-      this.current = owner
       this.pinTimer = 0
-      return this.current
+      return this.current = owner
     }
-    if (this.pinTimer > 0) return this.current
-    const puck = world.puck.pos
+    const pinned = this.pinTimer > 1e-8 && this.current.stunTimer <= 0
+    if (pinned && this.manual) return this.current
+    const target = world.passTarget
+    if (target && this.team.includes(target) && target.stunTimer <= 0) return this.current = target
+    return pinned || (steering && this.current.stunTimer <= 0) ? this.current : this.choose(world, false)
+  }
+
+  requestSwitch(world: World): SkaterBody {
+    return this.choose(world, true)
+  }
+
+  private choose(world: World, manual: boolean) {
+    const defend = this.defendsOf?.() ?? 0
     let best = this.current
-    // strong hysteresis: a teammate must be substantially closer to steal
-    // control, so deliberate skating isn't interrupted mid-stride
-    let bestD = dist(this.current, puck.x, puck.z) * 0.55
-    for (const s of this.team) {
-      if (s === this.current) continue
-      const d = dist(s, puck.x, puck.z)
-      if (d < bestD) {
-        best = s
-        bestD = d
+    let score = manual ? Infinity : cost(best, world, defend) * HYSTERESIS
+    for (const body of this.team) {
+      if (body === this.current) continue
+      const candidate = cost(body, world, defend)
+      if (candidate < score) {
+        best = body
+        score = candidate
       }
     }
     if (best !== this.current) {
       this.current = best
-      this.pinTimer = 1.0 // cooldown so control doesn't ping-pong
+      this.manual = manual
+      this.pinTimer = manual ? MANUAL_PIN : AUTO_PIN
     }
     return this.current
   }
-
-  // manual switch (classic S): next-closest teammate to the puck
-  requestSwitch(world: World): SkaterBody {
-    const puck = world.puck.pos
-    let best: SkaterBody | null = null
-    let bestD = Infinity
-    for (const s of this.team) {
-      if (s === this.current) continue
-      const d = dist(s, puck.x, puck.z)
-      if (d < bestD) {
-        best = s
-        bestD = d
-      }
-    }
-    if (best) {
-      this.current = best
-      this.pinTimer = 1.5
-    }
-    return this.current
-  }
-}
-
-function dist(s: SkaterBody, x: number, z: number): number {
-  return Math.hypot(s.pos.x - x, s.pos.z - z)
 }

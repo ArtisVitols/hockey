@@ -13,8 +13,8 @@ export interface Difficulty {
 }
 
 export const DIFFICULTIES: Record<string, Difficulty> = {
-  easy: { reaction: 0.55, aimError: 0.16, maxCharge: 0.55 },
-  medium: { reaction: 0.35, aimError: 0.09, maxCharge: 0.75 },
+  easy: { reaction: 0.55, aimError: 0.16, maxCharge: 1 },
+  medium: { reaction: 0.35, aimError: 0.09, maxCharge: 1 },
   hard: { reaction: 0.2, aimError: 0.04, maxCharge: 1 },
 }
 
@@ -37,6 +37,7 @@ export function decideCarrier(
   attackDir: 1 | -1,
   diff: Difficulty,
   rand: () => number,
+  lateMargin = 0,
 ): CarrierAction {
   const a = attackDir
   const goalX = a * GOAL.lineX
@@ -52,9 +53,15 @@ export function decideCarrier(
   // chances always release)
   const inSlot = distGoal < 11 && Math.abs(carrier.pos.z) < 4.5
   const pointBlank = distGoal < 7
-  if (!isD && (pointBlank || (inSlot && rand() < 0.8)) && ax > RINK.blueLineFromCenter - 2) {
+  // With a late lead, keep the puck below the dots until a close shot opens.
+  if (lateMargin > 0 && inSlot && !pointBlank && !pressured && !isD) {
+    return { kind: "carry", tx: goalX - 3*a, tz: carrier.pos.z < 0 ? -3 : 3, sprint: false }
+  }
+  if (ax < GOAL.lineX - 0.65 && !isD && (pointBlank || (inSlot && (lateMargin < 0 || rand() < 0.8))) && ax > RINK.blueLineFromCenter - 2) {
     const err = (rand() * 2 - 1) * diff.aimError * distGoal
-    const corner = rand() < 0.5 ? -0.75 : 0.75
+    const keeper = opponents.find(o => Math.abs(o.pos.x - goalX) < 1.6 && Math.abs(o.pos.z) < 1.2)
+    const corner = keeper && Math.abs(keeper.pos.z) > 0.12
+      ? -Math.sign(keeper.pos.z) * 0.65 : rand() < 0.5 ? -0.6 : 0.6
     return {
       kind: 'shoot',
       tx: goalX,
@@ -93,7 +100,7 @@ export function decideCarrier(
   // ---- breakout: first look is always the outlet pass
   if (state === 'breakout') {
     const outlet = pickOpenMate(carrier, mates, opponents, a, pressured ? 1.5 : 2.5)
-    if (outlet && (pressured || rand() < 0.75)) return { kind: 'pass', to: outlet }
+    if (outlet && (pressured || (outlet.pos.x - carrier.pos.x) * a > 3)) return { kind: 'pass', to: outlet }
     // skate it out up the boards
     const side = carrier.pos.z >= 0 ? 1 : -1
     return { kind: 'carry', tx: a * -2, tz: side * (RINK.halfWidth - 4), sprint: !pressured }
@@ -102,13 +109,20 @@ export function decideCarrier(
   // ---- D advancing through neutral ice: hand off near the blue line
   if (isD && ax > RINK.blueLineFromCenter - 4) {
     const fwd = pickOpenMate(carrier, mates, opponents, a, 2)
-    if (fwd) return { kind: 'pass', to: fwd }
+    if (fwd && (fwd.pos.x - carrier.pos.x) * a > 0) return { kind: 'pass', to: fwd }
   }
 
   // ---- pressured anywhere: move it
   if (pressured) {
     const best = pickOpenMate(carrier, mates, opponents, a, 2.5)
     if (best) return { kind: 'pass', to: best }
+    // With no safe lane, curl away from the check and stay inside the blue line.
+    if (state === 'offense' && ax > RINK.blueLineFromCenter + 2) {
+      const checker = opponents.find(o => o.stunTimer <= 0 && o.pos.distanceToSquared(carrier.pos) < 2.4**2)
+      const side = checker && checker.pos.z > carrier.pos.z ? -1 : 1
+      return { kind: 'carry', tx:a*Math.max(RINK.blueLineFromCenter+1,ax-2),
+        tz:Math.max(-12,Math.min(12,carrier.pos.z+side*3)), sprint:false }
+    }
   }
 
   // ---- otherwise carry: forwards drive wide then cut, D advance carefully

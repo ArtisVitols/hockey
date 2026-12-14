@@ -4,7 +4,10 @@ export type CameraMode = 'broadcast' | 'close' | 'vertical'
 export const CAMERA_MODES: CameraMode[] = ['broadcast', 'close', 'vertical']
 
 const _target = new Vector3()
-const _desired = new Vector3()
+const _side = new Vector3()
+const _up = new Vector3()
+const _relative = new Vector3()
+const _net = new Vector3()
 const _offset = new Vector3()
 
 // Follow camera with three selectable views:
@@ -15,6 +18,8 @@ const _offset = new Vector3()
 export class FollowCamera {
   readonly camera: PerspectiveCamera
   mode: CameraMode = 'broadcast'
+  reduced = false
+  private zoom = 1
   private focus = new Vector3()
 
   constructor() {
@@ -32,7 +37,8 @@ export class FollowCamera {
     return -defendSide * (Math.PI / 2)
   }
 
-  update(dt: number, skaterPos: Vector3, puckPos: Vector3, defendSide: 1 | -1): void {
+  update(dt: number, skaterPos: Vector3, puckPos: Vector3, defendSide: 1 | -1, velocity?: Vector3, receiver?: Vector3): void {
+    if (dt <= 0) return
     let smoothing = 3.2
     if (this.mode === 'close') {
       _target.copy(skaterPos).lerp(puckPos, 0.15)
@@ -52,13 +58,41 @@ export class FollowCamera {
       _target.x = Math.max(-24, Math.min(24, _target.x))
       _offset.set(0, 12.5, 17.5)
     }
-    _target.y = 0
+    const gap = skaterPos.distanceTo(puckPos)
+    if (gap > 4) _target.lerp(puckPos,Math.min(0.35,(gap-4)*0.03))
+    if (velocity && !this.reduced) _target.addScaledVector(velocity,0.10)
+    if (receiver) _target.lerp(receiver,0.16)
+    const nearNet = Math.abs(puckPos.x)>17 && Math.abs(puckPos.z)<10
+    if (nearNet) {
+      _net.set(Math.sign(puckPos.x)*26.5,0.6,0)
+      _target.lerp(_net,0.14)
+    }
+    _target.y = 0.5
+    if (this.reduced) smoothing = 2
+    this.focus.lerp(_target,1-Math.exp(-smoothing*dt))
 
-    const k = 1 - Math.exp(-smoothing * dt)
-    this.focus.lerp(_target, k)
-
-    _desired.copy(this.focus).add(_offset)
-    this.camera.position.lerp(_desired, k)
-    this.camera.lookAt(this.focus.x, 0.5, this.focus.z)
+    // Project on a fixed camera basis. For every subject, solve for the
+    // distance required by each half-frustum, accounting for its depth.
+    const base = _offset.length()
+    _offset.normalize()
+    _side.crossVectors(this.camera.up,_offset).normalize()
+    _up.crossVectors(_offset,_side)
+    const half = Math.tan(this.camera.fov*Math.PI/360)*0.84
+    const width = half*this.camera.aspect
+    let distance = this.reduced ? Math.max(base,30) : base
+    const fit = (point:Vector3) => {
+      _relative.subVectors(point,this.focus)
+      distance = Math.max(distance,_relative.dot(_offset)+Math.max(
+        Math.abs(_relative.dot(_side))/width,Math.abs(_relative.dot(_up))/half))
+    }
+    fit(puckPos)
+    fit(skaterPos)
+    if (receiver) fit(receiver)
+    if (nearNet) fit(_net)
+    // Open fast for passes, ease back in once the play settles.
+    const scale = distance/base
+    this.zoom = Math.max(scale,this.zoom+(scale-this.zoom)*(1-Math.exp(-2*dt)))
+    this.camera.position.copy(this.focus).addScaledVector(_offset,base*this.zoom)
+    this.camera.lookAt(this.focus)
   }
 }

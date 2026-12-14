@@ -1,3 +1,5 @@
+import { chargeStep } from './release'
+import { command } from './preferences'
 import { emptyIntent, type PlayerIntent } from './intent'
 
 // Classic NHL 09 PC layout: Arrow keys skate; the A/S/D/W-Space cluster is
@@ -8,6 +10,7 @@ import { emptyIntent, type PlayerIntent } from './intent'
 // by this class — it only reports intent flags.
 export class ClassicKeyboardInput {
   readonly intent: PlayerIntent = emptyIntent()
+  released = false
   shootCharge = 0
   // one-frame manual switch request (defense S)
   switchRequested = false
@@ -19,17 +22,24 @@ export class ClassicKeyboardInput {
 
   constructor() {
     window.addEventListener('keydown', (e) => {
-      if (e.repeat) return
-      this.keys.add(e.code)
-      this.queued.add(e.code)
+      if (e.repeat || (typeof document !== 'undefined' && document.querySelector('#menu:not(.hidden), #pause-menu:not(.hidden),dialog[open]'))) return
+      this.keys.add(command(e.code))
+      this.queued.add(command(e.code))
       // arrows scroll the page — not in this rink
-      if (e.code.startsWith('Arrow') || e.code === 'Space') e.preventDefault()
+      if (command(e.code).startsWith('Arrow') || command(e.code) === 'Space') e.preventDefault()
     })
-    window.addEventListener('keyup', (e) => this.keys.delete(e.code))
-    window.addEventListener('blur', () => {
-      this.keys.clear()
-      this.intent.shootHeld = false
-    })
+    window.addEventListener('keyup', (e) => this.keys.delete(command(e.code)))
+    window.addEventListener('blur', () => this.reset())
+  }
+
+  reset() {
+    Object.assign(this.intent, emptyIntent(), { facing: undefined, stickAim: undefined, trackPuck: false })
+    this.shootCharge = 0
+    this.released = false
+    this.keys.clear()
+    this.queued.clear()
+    this.switchRequested = false
+    this.lastDekeSide = 1
   }
 
   update(dt: number): void {
@@ -41,10 +51,15 @@ export class ClassicKeyboardInput {
       i.moveX /= len
       i.moveZ /= len
     }
+    i.shotStyle = this.keys.has('KeyX') ? 'snap' : this.keys.has('KeyZ') ? 'backhand' : undefined
+    i.passStyle = this.keys.has('KeyB') ? 'bank' : this.keys.has('KeyV') ? 'saucer' : 'direct'
+    i.trackPuck = this.keys.has('KeyC')
     i.sprint = this.keys.has('KeyE') || this.keys.has('ShiftLeft') || this.keys.has('ShiftRight')
 
     // slap shot / body check share the charge key
     const chargeHeld = this.keys.has('Space') || this.keys.has('KeyW')
+    this.released = this.hasPuck && !chargeHeld &&
+      (i.shootHeld || this.queued.has('Space') || this.queued.has('KeyW'))
     i.passPressed = false
     i.wristShotPressed = false
     i.pokePressed = false
@@ -54,7 +69,7 @@ export class ClassicKeyboardInput {
 
     if (this.hasPuck) {
       i.shootHeld = chargeHeld
-      this.shootCharge = chargeHeld ? Math.min(1, this.shootCharge + dt / 0.8) : this.shootCharge
+      this.shootCharge = chargeHeld ? chargeStep(this.shootCharge, dt) : this.shootCharge
       if (this.queued.has('KeyS')) i.passPressed = true
       if (this.queued.has('KeyD')) i.wristShotPressed = true
       if (this.queued.has('KeyA')) {

@@ -25,6 +25,7 @@ const BOARD_TILE = 16
 export interface RinkResult {
   group: Group
   iceMesh: Mesh
+  setReflection(scale:number):void
 }
 
 export function buildRink(): RinkResult {
@@ -36,7 +37,7 @@ export function buildRink(): RinkResult {
   remapShapeUVs(iceGeo)
   iceGeo.rotateX(-Math.PI / 2)
 
-  const { material: iceMat, reflectionTarget } = createIceMaterial(paintIceTexture(), makeScratchTexture())
+  const { material: iceMat, reflectionTarget, setReflection } = createIceMaterial(paintIceTexture(), makeScratchTexture())
   const iceMesh = new Mesh(iceGeo, iceMat)
   iceMesh.receiveShadow = true
   group.add(iceMesh)
@@ -102,7 +103,7 @@ export function buildRink(): RinkResult {
   floor.position.y = -0.01
   group.add(floor)
 
-  return { group, iceMesh }
+  return { group, iceMesh, setReflection }
 }
 
 function roundedRectShape(): Shape {

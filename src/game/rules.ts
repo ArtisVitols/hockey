@@ -3,7 +3,7 @@ import type { World } from '../physics/world'
 import { SKATER_RADIUS, type SkaterBody } from '../physics/skaterBody'
 import { neutralDot, endZoneDot, zSideOf, type Dot } from './faceoff'
 
-export type StoppageReason = 'offside' | 'icing' | 'net'
+export type StoppageReason = 'offside' | 'icing' | 'net' | 'cover'
 
 export interface Stoppage {
   reason: StoppageReason
@@ -14,6 +14,7 @@ export interface Stoppage {
 // Watches puck line-crossings each step for offside and icing.
 // attackDirOf(team) → +1 if that team attacks the +x goal this period.
 export class Rules {
+  delayed: 0 | 1 | null = null
   private prevPuckX = 0
   // how long the puck has sat on top of a goal's netting
   private onNetTimer = 0
@@ -25,11 +26,18 @@ export class Rules {
   ) {}
 
   reset(): void {
+    this.delayed = null
     this.prevPuckX = this.world.puck.pos.x
     this.onNetTimer = 0
   }
 
-  check(dt = 1 / 120): Stoppage | null {
+  whistle(team: 0 | 1): Stoppage {
+    this.delayed = null
+    return { reason: 'offside', againstTeam: team,
+      dot: neutralDot(this.attackDirOf(team), zSideOf(this.world.puck.pos.z)) }
+  }
+
+  check(dt = 1 / 120, allowDelay = false): Stoppage | null {
     const puck = this.world.puck
     const prevX = this.prevPuckX
     const curX = puck.pos.x
@@ -45,6 +53,14 @@ export class Rules {
         againstTeam: this.world.lastTouchTeam ?? 0,
       }
     }
+    if (this.delayed !== null) {
+      const team = this.delayed
+      const dir = this.attackDirOf(team)
+      const owner = this.world.possession.owner
+      if (curX * dir <= RINK.blueLineFromCenter) this.delayed = null
+      else if (owner && this.world.teamOf.get(owner) === team) return this.whistle(team)
+      else if (this.teamSkaters[team].every(s => s.pos.x * dir <= RINK.blueLineFromCenter)) this.delayed = null
+    }
     const touch = this.world.lastTouchTeam
     if (touch === null) return null
 
@@ -58,11 +74,9 @@ export class Rules {
       for (const s of this.teamSkaters[touch]) {
         if (s === this.world.possession.owner) continue
         if (s.pos.x * a > blue + SKATER_RADIUS) {
-          return {
-            reason: 'offside',
-            dot: neutralDot((a > 0 ? 1 : -1), zSideOf(puck.pos.z)),
-            againstTeam: touch,
-          }
+          if (!allowDelay || this.world.possession.owner) return this.whistle(touch)
+          this.delayed = touch
+          break
         }
       }
     }

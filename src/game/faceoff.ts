@@ -59,13 +59,24 @@ export function placeTeam(
 ): void {
   const slots = faceoffSlots(dot, attackDir)
   SKATER_ROLES.forEach((role, i) => {
-    const s = skaters[i]!
+    const s = skaters[i]
+    if (!s) return
     const slot = slots[role as Exclude<Role, 'G'>]
     s.pos.set(slot.x, 0, slot.z)
     s.prevPos.copy(s.pos)
     s.vel.set(0, 0, 0)
+    s.stickOffset = 0
     s.heading = attackDir > 0 ? 0 : Math.PI
   })
+  const extra = skaters[5]
+  if (extra) {
+    extra.pos.set(dot.x - attackDir*3.5,0,dot.z)
+    extra.prevPos.copy(extra.pos)
+    extra.vel.set(0,0,0)
+    extra.heading = attackDir > 0 ? 0 : Math.PI
+    extra.stickOffset = 0
+    return
+  }
   const crease = creasePosition(attackDir > 0 ? -1 : 1)
   goalie.pos.set(crease.x, 0, crease.z)
   goalie.prevPos.copy(goalie.pos)

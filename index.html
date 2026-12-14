@@ -25,7 +25,7 @@
       }
       #backend-badge {
         position: fixed;
-        top: 10px;
+        bottom: 10px;
         right: 10px;
         padding: 4px 10px;
         border-radius: 4px;
@@ -331,6 +331,37 @@
         margin: 6px auto;
         display: block;
       }
+      .menu-card { max-height: 92vh; overflow:auto; box-sizing:border-box; max-width:96vw;
+        padding:24px 32px; border-radius:5px; border-top:4px solid #68f2df;
+        background:linear-gradient(135deg,#102941fa,#070f1cfa); }
+      .menu-card h1 { font-style:italic; letter-spacing:4px; margin-bottom:16px }
+      .fixture { display:flex; align-items:center; justify-content:space-between; gap:12px; margin:14px 0; font-weight:700 }
+      #menu .menu-card:not(.controls-card) { width:min(580px,96vw) }
+      .menu-help { line-height:1.55; opacity:0.8 }
+      .menu-card button.big:not(.ghost) { border-color:#93ffec }
+      .menu-card button.big:not(.ghost):hover { background:#affff1 }
+      .fixture b, summary { color:#78f3dc }
+      select { color:white; background:#19354e; padding:9px; border:1px solid #456681; font-weight:bold }
+      summary,select { cursor:pointer }
+      details label { display:flex; align-items:center; justify-content:space-between }
+      .menu-card button.sel,.menu-card button.big:not(.ghost) { background:#65efd6; color:#06182c }
+      dialog::backdrop { background:#051120bf }
+      #scoreboard { border-bottom:3px solid #65efd6; font-variant-numeric:tabular-nums }
+      #menu.hidden,#pause-menu.hidden { visibility:hidden }
+      @media(max-width:570px){ .fixture,.menu-row,.menu-start { flex-wrap:wrap } .menu-card {padding:14px} }
+      .uniform {
+        display:block; width:36px; height:38px; flex:none;
+        background:linear-gradient(to bottom,var(--stripe) 10%,var(--shirt) 10% 56%,var(--stripe) 56% 64%,var(--shirt) 64% 79%,var(--pants) 79%);
+        clip-path:polygon(32% 0,50% 12%,68% 0,92% 14%,100% 58%,80% 64%,75% 38%,78% 100%,22% 100%,25% 38%,20% 64%,0 58%,8% 14%);
+      }
+      #sb-live {
+        position:absolute; top:100%; left:50%; transform:translateX(-50%);
+        background:#07162bef; color:#d5e6f4; font-size:11px; line-height:22px;
+        padding:0 12px; border-radius:0 0 6px 6px; white-space:nowrap;
+      }
+      @media(max-width:600px){ #scoreboard {gap:6px; font-size:13px; padding:6px} }
+      @media(max-width:720px) { #backend-badge { display:none } }
+      :focus-visible { outline:3px solid #ffc456; outline-offset:3px }
     </style>
   </head>
   <body>
@@ -341,6 +372,7 @@
       <span class="clock" id="sb-clock">3:00</span>
       <span class="team-b" id="sb-b">0 NOR</span>
       <span id="sb-period">P1</span>
+      <span id="sb-live"></span>
     </div>
     <div id="hud-banner">GOAL!</div>
     <div id="charge"><div id="charge-fill"></div></div>

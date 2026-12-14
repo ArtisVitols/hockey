@@ -74,6 +74,12 @@ export interface ClipSet {
   glide: AnimationClip
   skate: AnimationClip
   sprint: AnimationClip
+  backskate: AnimationClip
+  shuffleLeft: AnimationClip
+  shuffleRight: AnimationClip
+  crossLeft: AnimationClip
+  crossRight: AnimationClip
+  pivot: AnimationClip
   shot: AnimationClip
   poke: AnimationClip
   check: AnimationClip
@@ -173,6 +179,39 @@ function makeStride(rig: Rig, name: string, T: number, drive: number, bob: numbe
   ])
 
   return b.build(name, T)
+}
+
+// Keep the upper body over the support skate. A lateral push leads
+// with the outside skate, while a crossover brings the other knee across.
+function footwork(rig: Rig, style: 'back'|'shuffle'|'cross'|'pivot', side: number) {
+  const b = new ClipBuilder(rig)
+  const T = {back:0.82, shuffle:0.54, cross:0.74, pivot:0.48}[style]
+  const cross = style === 'cross'
+  const back = style === 'back'
+  const pivot = style === 'pivot'
+  const lean = side * (cross ? 0.21 : 0.08)
+  const twist = side * (pivot ? 0.42 : 0.13)
+  for (const leg of ['L','R'] as const) {
+    const sign = leg === 'L' ? -1 : 1
+    const lead = sign === side
+    const spread = back ? sign*0.28 : side*(lead ? 0.36 : cross ? 0.18 : -0.10)
+    const lift = cross && !lead ? 0.39 : back ? 0.22 : 0.11
+    const toe = pivot ? sign*0.55 : back ? -sign*0.24 : twist
+    const phase = lead ? 0 : T/2
+    const cycle = (a:EKey,b:EKey): EKey[] => {
+      const first=phase===0?a:b, second=phase===0?b:a
+      return [first,[T/2,second[1],second[2],second[3]],[T,first[1],first[2],first[3]]]
+    }
+    b.rot('upLeg'+leg as RigBone,cycle([0,spread,toe,0.42],[0,sign*0.04,0,0.56+lift]))
+    b.rot('leg'+leg as RigBone,cycle([0,0,0,-0.83],[0,0,0,-1.02-lift]))
+    b.rot('foot'+leg as RigBone,cycle([0,0,-toe*0.35,0.41],[0,0,0,0.46]))
+    b.rot('arm'+leg as RigBone,[[0,sign*0.16,0,0.16]])
+    b.rot('foreArm'+leg as RigBone,[[0,0,0,0.58]])
+  }
+  b.rot('spine',[[0,lean,twist,-0.28],[T/2,lean*0.6,twist*0.5,-0.32],[T,lean,twist,-0.28]])
+  b.rot('neck',[[0,0,-twist*0.5,0.22]])
+  b.hipsY([[0,-0.15],[T/2,-0.18],[T,-0.15]])
+  return b.build(style+side,T)
 }
 
 function makeGlide(rig: Rig): AnimationClip {
@@ -459,6 +498,12 @@ export function buildSkaterClips(rig: Rig): ClipSet {
     glide: makeGlide(rig),
     skate: makeStride(rig, 'skate', 0.9, 0.62, 0.035),
     sprint: makeStride(rig, 'sprint', 0.72, 0.85, 0.05),
+    backskate: footwork(rig,'back',1),
+    shuffleLeft: footwork(rig,'shuffle',-1),
+    shuffleRight: footwork(rig,'shuffle',1),
+    crossLeft: footwork(rig,'cross',-1),
+    crossRight: footwork(rig,'cross',1),
+    pivot: footwork(rig,'pivot',1),
     shot: makeShot(rig),
     poke: makePoke(rig),
     check: makeCheck(rig),

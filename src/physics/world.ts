@@ -1,3 +1,7 @@
+import { aimSpread,releaseProfile,type Preparation,type ShotKind } from './shooting'
+import { planPass,type PassStyle } from './passing'
+import { keeperContact, type SaveRegion } from './coverage'
+import { RandomStream } from '../core/random'
 import { Vector3 } from 'three'
 import { Puck } from './puck'
 import { SkaterBody, SKATER_RADIUS } from './skaterBody'
@@ -5,6 +9,8 @@ import { Possession } from './possession'
 import type { PlayerIntent } from '../input/intent'
 import { GOAL, PUCK } from '../config'
 import { collideCircleWithNets } from './geometry'
+
+export type HockeyAction = 'Shots' | 'Passes' | 'Hits' | 'Saves' | 'Completed' | 'Clearances' | 'Misses' | 'Blocks' | 'Deflections' | 'Recoveries' | 'Interceptions'
 
 export interface GoalEvent {
   // +1 = goal at +x end, -1 = goal at -x end
@@ -16,9 +22,49 @@ const _aim = new Vector3()
 // Owns and steps every dynamic entity; detects goals via segment crossing of
 // the goal line inside the frame.
 export class World {
+  lastShot?: ShotKind
+  private preparing?: Preparation
+  preparingShot(body: SkaterBody) {
+    return this.preparing?.shooter === body ? this.preparing.kind : undefined
+  }
+  received: SkaterBody | null = null
+  lastSave?: SaveRegion
+  readonly drop = new Map<SkaterBody,number>()
+  readonly pads = new Set<SkaterBody>()
+  onStatistic?: (action: HockeyAction, team: 0 | 1) => void
+  onRelease?: (body:SkaterBody,kind:ShotKind|'pass')=>void
+  onReceive?: (body:SkaterBody)=>void
+  onPoke?: (body:SkaterBody)=>void
+  onCheck?: (checker: SkaterBody) => void
+  onStumble?: (victim: SkaterBody) => void
+  onAction?: (action: HockeyAction, team: 0 | 1) => void
+  private shooter?: SkaterBody
+  private deflected = false
+  private shotTeam: 0 | 1 | undefined
+  private action(kind: HockeyAction, body: SkaterBody) {
+    const team = this.teamOf.get(body)
+    if (kind==='Shots') this.onRelease?.(body,this.lastShot!)
+    if (kind==='Passes'||kind==='Clearances') this.onRelease?.(body,'pass')
+    if (kind==='Completed') this.onReceive?.(body)
+    if (kind === 'Shots') {
+      this.shotTeam = team
+      this.shooter = body
+      this.deflected = false
+    }
+    if (team !== undefined) {
+      this.onStatistic?.(kind, team)
+      this.onAction?.(kind, team)
+    }
+  }
   readonly puck = new Puck()
   readonly skaters: SkaterBody[] = []
-  readonly possession = new Possession()
+  readonly possession: Possession
+  readonly random: RandomStream
+
+  constructor(seed = 1) {
+    this.random = new RandomStream(seed)
+    this.possession = new Possession(this.random.next,this.teamOf)
+  }
   readonly intents = new Map<SkaterBody, PlayerIntent>()
   readonly teamOf = new Map<SkaterBody, 0 | 1>()
   // bodies that physically block the puck (goalies)
@@ -32,6 +78,8 @@ export class World {
   // last team to touch the puck and where the touch/release happened
   lastTouchTeam: 0 | 1 | null = null
   lastTouchX = 0
+  // Incidental deflections count for rules but do not transfer scoring credit.
+  lastControlTeam: 0 | 1 | null = null
   private prevOwner: SkaterBody | null = null
   private goalLatch = false
 
@@ -44,15 +92,45 @@ export class World {
   }
 
   step(dt: number): void {
+    this.received = null
     for (const s of this.skaters) {
       const intent = this.intents.get(s)
-      if (intent) s.step(dt, intent)
+      if (!intent) continue
+      // Lean around a head-on obstruction instead of skating into a deadlock.
+      // Both players take their own right edge. Preserve the requested input.
+      const {moveX,moveZ} = intent
+      if (!intent.crease && s.vel.lengthSq() < 9 && moveX*moveX+moveZ*moveZ > 0.8) {
+        for (const other of this.skaters) {
+          if (other === s) continue
+          const dx = other.pos.x - s.pos.x
+          const dz = other.pos.z - s.pos.z
+          const ahead = dx*moveX + dz*moveZ
+          const side = dz*moveX - dx*moveZ
+          if (ahead <= 0 || ahead > 1.15 || Math.abs(side) > 0.55) continue
+          const lean = side > 0.05 ? -1 : 1
+          intent.moveX = moveX*0.6 - moveZ*lean*0.8
+          intent.moveZ = moveZ*0.6 + moveX*lean*0.8
+          break
+        }
+      }
+      const aim = intent.stickAim
+      if (this.preparing?.shooter === s && this.preparing.kind === 'backhand') intent.stickAim = s.heading-0.8
+      s.step(dt, intent)
+      intent.stickAim = aim
+      intent.moveX = moveX
+      intent.moveZ = moveZ
     }
-    this.resolveSkaterCollisions()
-    // goal frames are solid; goalies play in front of the line and are
-    // positioned by their brain, so only skaters collide
-    for (const s of this.skaters) {
-      if (!this.blockers.has(s)) collideCircleWithNets(s.pos, s.vel, SKATER_RADIUS)
+    // A pair correction may push a neighbour into the frame or boards.
+    for (let iteration = 0; iteration < 6; iteration++) {
+      const overlap = this.resolveSkaterCollisions()
+      let constrained = false
+      for (const s of this.skaters) {
+        const { x, z } = s.pos
+        if (!this.blockers.has(s)) collideCircleWithNets(s.pos, s.vel, SKATER_RADIUS)
+        s.collideBoards()
+        if (Math.abs(x-s.pos.x) + Math.abs(z-s.pos.z) > 0.001) constrained = true
+      }
+      if (!constrained && overlap < 0.002) break
     }
 
     // pass-target bookkeeping: expires by timer or on any pickup
@@ -63,52 +141,172 @@ export class World {
         this.passStats.missed++
       }
     }
-    this.possession.update(dt, this.puck, this.skaters, this.passTarget)
+    this.possession.update(dt, this.puck, this.skaters, this.passTarget,
+      this.possession.owner ? this.intents.get(this.possession.owner)?.trackPuck : false)
     if (this.possession.owner && this.passTarget) {
-      if (this.possession.owner === this.passTarget) this.passStats.completed++
-      else if (this.teamOf.get(this.possession.owner) !== this.teamOf.get(this.passTarget))
+      if (this.possession.owner === this.passTarget) {
+        this.received = this.passTarget
+        this.passStats.completed++
+        this.action('Completed', this.passTarget)
+      }
+      else if (this.teamOf.get(this.possession.owner) !== this.teamOf.get(this.passTarget)) {
         this.passStats.intercepted++
-      else this.passStats.completed++ // a different teammate corralled it
+        this.action('Interceptions', this.possession.owner)
+      } else {
+        this.passStats.missed++
+        this.action('Recoveries', this.possession.owner)
+      }
       this.passTarget = null
     }
 
     // track touches for icing/offside attribution
     const owner = this.possession.owner
+    if (owner && this.shotTeam !== undefined) {
+      if (this.teamOf.get(owner) !== this.shotTeam && this.blockers.has(owner)) this.recordKeeperTouch(owner)
+      else this.onStatistic?.('Misses', this.shotTeam)
+      this.shotTeam = undefined
+    }
+    if (owner) this.shooter = undefined
     if (owner && owner !== this.prevOwner) {
       const team = this.teamOf.get(owner)
       if (team !== undefined) {
-        this.lastTouchTeam = team
+        this.lastControlTeam = this.lastTouchTeam = team
         this.lastTouchX = this.puck.pos.x
       }
     }
     this.prevOwner = owner
 
+    const prep = this.preparing
+    if (prep) {
+      if (owner !== prep.shooter || owner.stunTimer > 0) this.preparing = undefined
+      else if ((prep.remaining -= dt) <= 1e-8) {
+        this.preparing = undefined
+        this.releaseShot(prep)
+      }
+    }
     this.puck.step(dt)
+    this.resolveShotTraffic()
     this.resolveBlockers()
     this.detectGoal()
+    if (this.shotTeam !== undefined && (Math.abs(this.puck.pos.x) > GOAL.lineX + PUCK.radius ||
+      this.puck.vel.lengthSq() < 0.01)) this.finishAttempt()
   }
 
-  // goalies stop pucks with their body: circle collision with damped rebound
+  finishAttempt() {
+    this.preparing = undefined
+    if (this.shotTeam !== undefined) this.onStatistic?.('Misses', this.shotTeam)
+    this.shotTeam = undefined
+    if (this.passTarget) this.passStats.missed++
+    this.passTarget = null
+  }
+
+  // Earliest relative-motion contact with a moving skater during the tick.
+  private resolveShotTraffic() {
+    if (this.possession.owner) return
+    const { pos, prevPos, vel } = this.puck
+    const dx = pos.x - prevPos.x
+    const dz = pos.z - prevPos.z
+    let hit: SkaterBody | undefined
+    let first = Infinity
+    let nx = 0, nz = 0
+    for (const body of this.skaters) {
+      if (body === this.shooter || this.blockers.has(body)) continue
+      const vx = dx - body.pos.x + body.prevPos.x
+      const vz = dz - body.pos.z + body.prevPos.z
+      const speed2 = vx*vx + vz*vz
+      if (speed2 < 1e-12) continue
+      const startX = prevPos.x - body.prevPos.x
+      const startZ = prevPos.z - body.prevPos.z
+      if (Math.abs(startX) > 1.2 + Math.abs(vx) || Math.abs(startZ) > 1.2 + Math.abs(vz)) continue
+      for (let blade = 0; blade <= 1; blade++) {
+        const x = startX - (blade ? 1.05*Math.cos(body.stickHeading) : 0)
+        const z = startZ - (blade ? 1.05*Math.sin(body.stickHeading) : 0)
+        const approach = x*vx + z*vz
+        if (approach >= 0) continue
+        const radius = blade ? 0.11 : 0.235 + PUCK.radius
+        const disc = approach*approach - speed2*(x*x + z*z - radius*radius)
+        if (disc < 0) continue
+        const t = Math.max(0, (-approach - Math.sqrt(disc)) / speed2)
+        if (t > 1 || t >= first || prevPos.y + (pos.y-prevPos.y)*t > (blade ? 0.1 : 1.55)) continue
+        first = t
+        hit = body
+        nx = x + vx*t
+        nz = z + vz*t
+      }
+    }
+    if (!hit) return
+    const length = Math.hypot(nx,nz) || 1
+    nx /= length
+    nz /= length
+    const normal = (vel.x-hit.vel.x)*nx + (vel.z-hit.vel.z)*nz
+    if (normal >= 0) return
+    pos.x = prevPos.x + dx*first
+    pos.z = prevPos.z + dz*first
+    pos.y = prevPos.y + (pos.y-prevPos.y)*first
+    vel.x -= 1.35*normal*nx
+    vel.z -= 1.35*normal*nz
+    vel.multiplyScalar(0.78)
+    const team = this.teamOf.get(hit)
+    if (team === undefined) return
+    this.lastTouchTeam = team
+    this.lastTouchX = pos.x
+    // A defender can cut out a pass with the blade during the release
+    // cooldown, before anyone can settle the puck on their stick.
+    if (this.passTarget && this.teamOf.get(this.passTarget) !== team) {
+      this.passStats.intercepted++
+      this.action('Interceptions',hit)
+      this.passTarget = null
+    }
+    if (this.shotTeam === undefined) return
+    if (team !== this.shotTeam) {
+      this.action('Blocks', hit)
+      this.shotTeam = undefined
+    } else if (!this.deflected) {
+      this.action('Deflections', hit)
+      this.deflected = true
+    }
+  }
+
+  private recordKeeperTouch(keeper:SkaterBody) {
+    if (this.shotTeam === undefined) return
+    const {pos,vel}=this.puck
+    const side=Math.sign(keeper.pos.x)
+    const time=(side*(GOAL.lineX+PUCK.radius)-pos.x)/vel.x
+    const z=pos.z+vel.z*time
+    const height=pos.y+vel.y*time-4.905*time*time
+    if (time>=0 && Math.abs(z)<GOAL.width/2-PUCK.radius && height<GOAL.height-PUCK.radius) {
+      this.action('Saves',keeper)
+    } else {
+      this.onStatistic?.('Misses',this.shotTeam)
+    }
+  }
+
   private resolveBlockers(): void {
     if (this.possession.owner && this.blockers.has(this.possession.owner)) return
     const p = this.puck
-    if (p.pos.y > 1.15) return // over the shoulder
-    const BLOCK_R = 0.45
+
     for (const g of this.blockers) {
       if (this.possession.owner === g) continue
-      const dx = p.pos.x - g.pos.x
-      const dz = p.pos.z - g.pos.z
-      const d = Math.hypot(dx, dz)
-      if (d < BLOCK_R && d > 1e-6) {
-        const nx = dx / d
-        const nz = dz / d
-        p.pos.x = g.pos.x + nx * BLOCK_R
-        p.pos.z = g.pos.z + nz * BLOCK_R
+      const hit = keeperContact(p, g, this.pads.has(g) ? this.drop.get(g) ?? 1 : 0)
+      if (hit) {
+        const {nx,nz,t,region} = hit
+        p.pos.lerpVectors(p.prevPos, p.pos, t)
+        p.pos.x += nx * 0.001
+        p.pos.z += nz * 0.001
         const vn = p.vel.x * nx + p.vel.z * nz
         if (vn < 0) {
+          if (this.shotTeam !== undefined && this.shotTeam !== this.teamOf.get(g)) {
+            this.lastSave = region
+            this.recordKeeperTouch(g)
+            this.shotTeam = undefined
+          }
           p.vel.x = (p.vel.x - 1.6 * vn * nx) * 0.35
           p.vel.z = (p.vel.z - 1.6 * vn * nz) * 0.35
           p.vel.y = Math.min(p.vel.y, 0)
+          if (region === 'glove' && !this.possession.owner) {
+            this.possession.owner = g
+            p.vel.set(0,0,0)
+          }
         }
         const team = this.teamOf.get(g)
         if (team !== undefined) {
@@ -119,19 +317,44 @@ export class World {
     }
   }
 
-  shoot(shooter: SkaterBody, aimX: number, aimZ: number, charge: number): void {
-    if (this.possession.owner !== shooter) return
+  prepare(shooter:SkaterBody, kind:ShotKind, x:number, z:number, charge=1, assist=false, held=0) {
+    if (this.possession.owner !== shooter || shooter.stunTimer>0 || this.preparing) return false
+    if (kind==='oneTimer' && this.received!==shooter) return false
+    const remaining = releaseProfile[kind].delay-held
+    const prep = {shooter,kind,x,z,charge,assist,remaining}
+    if (remaining <= 0) return this.releaseShot(prep)
+    this.preparing = prep
+    return true
+  }
+
+  private releaseShot({shooter,kind,x,z,charge,assist}:Preparation) {
+    if (this.possession.owner !== shooter || shooter.stunTimer>0) return false
+    if (kind==='backhand' && shooter.stickOffset > -0.4) return false
+    const profile = releaseProfile[kind]
+    const traffic = this.skaters.some(b => this.teamOf.get(b)!==this.teamOf.get(shooter) &&
+      b.stunTimer<=0 && b.pos.distanceToSquared(shooter.pos)<2.4**2)
+    const p = this.puck.pos
+    const angle = Math.atan2(z-p.z,x-p.x)
+    const spread = aimSpread(shooter,angle,traffic,assist)
+    const error = spread ? (this.random.next()*2-1)*spread : 0
+    const power = kind==='slap' ? Math.min(1,Math.max(0,charge)) : 1
+    this.lastShot = kind
+    this.action('Shots',shooter)
     this.recordRelease(shooter)
     this.possession.release()
-    _aim.set(aimX, 0, aimZ)
-    const speed = 14 + charge * 22 // wrist flick → full slap shot
-    this.puck.shootToward(_aim, speed)
-    // raised shot: lift grows with charge
-    this.puck.vel.y = charge * 4.2
+    _aim.set(p.x+Math.cos(angle+error),0,p.z+Math.sin(angle+error))
+    this.puck.shootToward(_aim,14+(profile.speed-14)*power)
+    this.puck.vel.y = profile.lift*power
+    return true
+  }
+
+  shoot(shooter:SkaterBody,x:number,z:number,charge:number):void {
+    this.releaseShot({shooter,kind:'slap',x,z,charge,assist:false,remaining:0})
   }
 
   pass(passer: SkaterBody, aimX: number, aimZ: number): void {
-    if (this.possession.owner !== passer) return
+    if (this.possession.owner !== passer || passer.stunTimer>0 || this.preparingShot(passer)) return
+    this.action('Clearances', passer)
     this.recordRelease(passer)
     this.possession.release()
     _aim.set(aimX, 0, aimZ)
@@ -144,57 +367,42 @@ export class World {
   // Targeted pass: solves the intercept so puck and receiver arrive at the
   // same spot together, and marks the receiver so he runs the route and
   // gets a catch assist. Pass speed follows the same distance scaling.
-  passTo(passer: SkaterBody, receiver: SkaterBody): void {
-    if (this.possession.owner !== passer) return
+  passEndpoint?: {x:number,z:number}
 
-    // fixed-point iteration: flight time depends on distance, distance on
-    // the receiver's future position
-    const px = this.puck.pos.x
-    const pz = this.puck.pos.z
-    let tx = receiver.pos.x
-    let tz = receiver.pos.z
-    let flight = 0
-    for (let i = 0; i < 4; i++) {
-      const dist = Math.hypot(tx - px, tz - pz)
-      const speed = Math.min(17, 8 + dist * 0.6)
-      // average speed over the glide ≈ launch − friction·t/2; keep simple
-      flight = dist / Math.max(6, speed - (PUCK.friction * dist) / speed / 2)
-      tx = receiver.pos.x + receiver.vel.x * flight
-      tz = receiver.pos.z + receiver.vel.z * flight
-    }
-
+  passTo(passer: SkaterBody, receiver: SkaterBody, style: PassStyle = 'direct'): void {
+    if (this.possession.owner !== passer || passer.stunTimer>0 || this.preparingShot(passer)) return
+    const p = this.puck.pos
+    const plan = planPass(p.x,p.z,receiver,style)
+    this.action('Passes', passer)
     this.recordRelease(passer)
     this.possession.release()
-    _aim.set(tx, 0, tz)
-    const dist = Math.hypot(tx - px, tz - pz)
-    this.puck.shootToward(_aim, Math.min(17, 8 + dist * 0.6))
+    _aim.set(plan.x,0,plan.z)
+    this.puck.shootToward(_aim,plan.speed)
+    this.puck.vel.y = plan.lift
     this.passTarget = receiver
-    this.passTargetTimer = flight + 1.2
+    this.passEndpoint = plan.end
+    this.passTargetTimer = plan.flight + 1.2
     this.passStats.attempts++
   }
 
-  // quick low snap shot: instant release, modest speed, slight lift
-  wristShot(shooter: SkaterBody, aimX: number, aimZ: number): void {
-    if (this.possession.owner !== shooter) return
-    this.recordRelease(shooter)
-    this.possession.release()
-    _aim.set(aimX, 0, aimZ)
-    this.puck.shootToward(_aim, 21)
-    this.puck.vel.y = 1.2
+  wristShot(shooter:SkaterBody,x:number,z:number,assist=false):void {
+    this.releaseShot({shooter,kind:'wrist',x,z,charge:1,assist,remaining:0})
   }
 
   // stick poke: knock the puck loose from a carrier ahead of the poker.
   // Returns true if the puck was stripped (for animation triggers).
   pokeCheck(poker: SkaterBody): boolean {
-    if (poker.pokeCooldown > 0) return false
+    if (poker.stunTimer > 0 || poker.pokeCooldown > 0) return false
     poker.pokeCooldown = 0.8
+    this.onPoke?.(poker)
     const owner = this.possession.owner
     if (!owner || owner === poker) return false
     if (this.teamOf.get(owner) === this.teamOf.get(poker)) return false
     const dx = this.puck.pos.x - poker.pos.x
     const dz = this.puck.pos.z - poker.pos.z
     const d = Math.hypot(dx, dz)
-    if (d > 1.7 || d < 1e-4) return false
+    const reach = this.possession.state === 'protected' ? 1.15 : 1.7
+    if (d > reach || d < 1e-4) return false
     // must be roughly facing the puck
     const facing = (dx * Math.cos(poker.heading) + dz * Math.sin(poker.heading)) / (d || 1)
     if (facing < 0.25) return false
@@ -208,8 +416,9 @@ export class World {
   // body check: shove the nearest opponent, stun them, strip the puck.
   // Returns the victim if a hit landed.
   bodyCheck(checker: SkaterBody): SkaterBody | null {
-    if (checker.checkCooldown > 0) return null
+    if (checker.stunTimer > 0 || checker.checkCooldown > 0) return null
     checker.checkCooldown = 1.2
+    this.onCheck?.(checker)
     let victim: SkaterBody | null = null
     let bestD = 1.4
     for (const s of this.skaters) {
@@ -222,19 +431,26 @@ export class World {
       }
     }
     if (!victim) return null
-    // long enough to play the full fall + get-up
-    victim.stunTimer = 1.5
-    victim.vel.x += Math.cos(checker.heading) * 5.5
-    victim.vel.z += Math.sin(checker.heading) * 5.5
+    const nx = (victim.pos.x - checker.pos.x) / (bestD || 1)
+    const nz = (victim.pos.z - checker.pos.z) / (bestD || 1)
+    const facing = nx * Math.cos(checker.heading) + nz * Math.sin(checker.heading)
+    const closing = nx * (checker.vel.x - victim.vel.x) + nz * (checker.vel.z - victim.vel.z)
+    if (facing < 0.25 || closing < 1) return null
+    const impulse = Math.min(8, 2 + closing * facing * 0.65)
+    victim.stunTimer = 0.25 + 0.15 * impulse
+    victim.vel.x += nx * impulse
+    victim.vel.z += nz * impulse
     // checker bleeds speed delivering the hit
     checker.vel.multiplyScalar(0.45)
     if (this.possession.owner === victim) this.possession.release(0.35)
+    this.onStumble?.(victim)
+    this.action('Hits', checker)
     return victim
   }
 
   // quick lateral burst; the possession leash carries the puck along
   deke(carrier: SkaterBody, side: -1 | 1): void {
-    if (carrier.dekeCooldown > 0) return
+    if (carrier.stunTimer > 0 || carrier.dekeCooldown > 0) return
     carrier.dekeCooldown = 1
     // perpendicular to heading: heading rotated +90° is (-sin, +cos)
     carrier.vel.x += -Math.sin(carrier.heading) * side * 4.5
@@ -242,14 +458,16 @@ export class World {
   }
 
   private recordRelease(skater: SkaterBody): void {
+    this.shooter = skater
     const team = this.teamOf.get(skater)
     if (team !== undefined) {
-      this.lastTouchTeam = team
+      this.lastControlTeam = this.lastTouchTeam = team
       this.lastTouchX = this.puck.pos.x
     }
   }
 
-  private resolveSkaterCollisions(): void {
+  private resolveSkaterCollisions(): number {
+    let worst = 0
     for (let i = 0; i < this.skaters.length; i++) {
       for (let j = i + 1; j < this.skaters.length; j++) {
         const a = this.skaters[i]!
@@ -258,10 +476,19 @@ export class World {
         const dz = b.pos.z - a.pos.z
         const d = Math.hypot(dx, dz)
         const minD = SKATER_RADIUS * 2
-        if (d < minD && d > 1e-6) {
+        if (d < minD) {
+          worst = Math.max(worst, minD - d)
           const push = (minD - d) / 2
-          const nx = dx / d
-          const nz = dz / d
+          const nx = d > 1e-6 ? dx / d : (1 - j % 2)
+          const nz = d > 1e-6 ? dz / d : (j % 2)
+          const closing = (a.vel.x - b.vel.x) * nx + (a.vel.z - b.vel.z) * nz
+          if (closing > 0) {
+            const impulse = closing * 0.53
+            a.vel.x -= impulse * nx
+            a.vel.z -= impulse * nz
+            b.vel.x += impulse * nx
+            b.vel.z += impulse * nz
+          }
           a.pos.x -= nx * push
           a.pos.z -= nz * push
           b.pos.x += nx * push
@@ -269,20 +496,22 @@ export class World {
         }
       }
     }
+    return worst
   }
 
   private detectGoal(): void {
     const p = this.puck
     for (const side of [1, -1] as const) {
-      const lineX = side * GOAL.lineX
-      const before = side > 0 ? p.prevPos.x < lineX : p.prevPos.x > lineX
-      const after = side > 0 ? p.pos.x >= lineX + PUCK.radius : p.pos.x <= lineX - PUCK.radius
+      const lineX = side * (GOAL.lineX + PUCK.radius)
+      const before = side > 0 ? p.prevPos.x <= lineX : p.prevPos.x >= lineX
+      const after = side > 0 ? p.pos.x > lineX : p.pos.x < lineX
       if (before && after && !this.goalLatch) {
         // interpolate z/y at the crossing
         const t = (lineX - p.prevPos.x) / (p.pos.x - p.prevPos.x)
         const z = p.prevPos.z + (p.pos.z - p.prevPos.z) * t
         const y = p.prevPos.y + (p.pos.y - p.prevPos.y) * t
         if (Math.abs(z) < GOAL.width / 2 - PUCK.radius && y < GOAL.height - PUCK.radius) {
+          this.shotTeam = undefined
           this.goalLatch = true
           this.onGoal?.({ side })
         }
@@ -295,7 +524,13 @@ export class World {
     this.puck.prevPos.copy(this.puck.pos)
     this.puck.vel.set(0, 0, 0)
     this.possession.release(0.1)
+    this.passTarget = null
+    this.preparing = this.lastShot = undefined
+    this.shooter = undefined
+    this.received = null
+    this.prevOwner = null
+    this.shotTeam = undefined
     this.goalLatch = false
-    this.lastTouchTeam = null
+    this.lastControlTeam = this.lastTouchTeam = null
   }
 }

@@ -1,3 +1,11 @@
+import { FrameTrace } from './render/frameTrace'
+import { command,preferences } from './input/preferences'
+import { confirmChange,settings,navigatePad } from './ui/navigation'
+import { QualityControl } from './render/quality'
+import { chargedKind, FULL_CHARGE_SECONDS, ShotBuffer } from './input/release'
+import { drills, slotLayouts, type Drill } from './game/practice'
+import { GameSession } from './game/session'
+import { TEAMS, SKATER_ROLES } from './game/teams'
 import {
   Scene,
   Mesh,
@@ -14,8 +22,7 @@ import { FollowCamera, CAMERA_MODES, type CameraMode } from './render/followCame
 import { setupLighting } from './render/lighting'
 import { createPostProcessing } from './render/postfx'
 import { buildRink } from './arena/rink'
-import { buildNets } from './arena/nets'
-import { World } from './physics/world'
+import { buildNets,NetResponse } from './arena/nets'
 import { Engine } from './core/engine'
 import { KeyboardMouseInput } from './input/keyboardMouse'
 import { ClassicKeyboardInput } from './input/classicKeyboard'
@@ -23,20 +30,19 @@ import { PlayerSwitcher } from './input/switching'
 import { autoShotTarget, pickOpenMate, leadPoint } from './ai/targeting'
 import type { ControlScheme } from './ui/menus'
 import { PlayerVisual } from './players/playerVisual'
-import { TEAMS, SKATER_ROLES, lineupPosition } from './game/teams'
-import { Match } from './game/match'
-import { TeamBrain } from './ai/teamBrain'
-import { GoalieBrain } from './ai/goalieBrain'
 import { DIFFICULTIES } from './ai/skaterBrain'
 import { buildCrowd } from './arena/crowd'
 import { Sound } from './audio/sound'
 import { GamepadInput } from './input/gamepad'
 import { Menu, PauseMenu, type GameMode } from './ui/menus'
-import { emptyIntent } from './input/intent'
+import { emptyIntent,rotateMove } from './input/intent'
 import { PUCK, GOAL } from './config'
 import { wantsWebGLFallback } from './core/quality'
 import { loadPlayerModel } from './core/assets'
 import type { SkaterBody } from './physics/skaterBody'
+
+import { IceEffects } from './render/iceEffects'
+import { clubs, exhibition, results } from './ui/exhibition'
 
 async function start() {
   const container = document.getElementById('app')!
@@ -52,6 +58,8 @@ async function start() {
   const scene = new Scene()
 
   const params = new URLSearchParams(window.location.search)
+  const trace = params.has('profile') ? new FrameTrace() : null
+  const manualClock = import.meta.env.DEV && params.has('manualClock')
   const useOrbit = params.get('cam') !== null
 
   const follow = new FollowCamera()
@@ -64,41 +72,33 @@ async function start() {
   const orbit = useOrbit ? createOrbitCamera(renderer.domElement) : null
   const camera = orbit ? orbit.camera : follow.camera
 
-  setupLighting(scene)
-  scene.add(buildRink().group)
-  scene.add(buildNets())
+  const keyLight = setupLighting(scene)
+  const rink = buildRink()
+  scene.add(rink.group)
+  const nets=buildNets()
+  const response=new NetResponse(nets)
+  scene.add(nets)
   const crowd = buildCrowd()
   scene.add(crowd.group)
 
   // ---- teams: bodies + visuals; human controls team 0
-  const world = new World()
-  const teamSkaters: [SkaterBody[], SkaterBody[]] = [[], []]
-  const goalies: SkaterBody[] = []
+  const seed = Number(params.get('seed') ?? crypto.getRandomValues(new Uint32Array(1))[0]) >>> 0
+  const difficulty = DIFFICULTIES[params.get('difficulty') ?? 'medium'] ?? DIFFICULTIES.medium!
+  const period = Number(params.get('period'))
+  const session = new GameSession(seed, difficulty, Number.isFinite(period) && period > 0 ? period : 180)
+  const { world, match, teams: teamSkaters, goalies, keepers: goalieBrains } = session
+  const [mateBrain, cpuBrain] = session.brains
   const visuals = new Map<SkaterBody, PlayerVisual>()
-
-  for (const ti of [0, 1] as const) {
-    const def = TEAMS[ti]
-    for (const role of SKATER_ROLES) {
-      const p = lineupPosition(role, def.defends)
-      const body = world.addSkater(p.x, p.z)
-      body.heading = def.defends === -1 ? 0 : Math.PI
-      world.intents.set(body, emptyIntent())
-      world.teamOf.set(body, ti)
-      teamSkaters[ti].push(body)
-      const visual = new PlayerVisual(def.colors, false, playerModel)
-      visuals.set(body, visual)
-      scene.add(visual.group)
-    }
-    // goalie: physics body outside the switch pool
-    const gp = lineupPosition('G', def.defends)
-    const goalie = world.addSkater(gp.x, gp.z)
-    goalie.heading = def.defends === -1 ? 0 : Math.PI
-    world.intents.set(goalie, emptyIntent())
-    world.teamOf.set(goalie, ti)
-    goalies.push(goalie)
-    const goalieVisual = new PlayerVisual(def.colors, true, playerModel)
-    visuals.set(goalie, goalieVisual)
-    scene.add(goalieVisual.group)
+  const numbers = [0,0]
+  for (const body of [...world.skaters,...session.extras]) {
+    const def = TEAMS[world.teamOf.get(body)!]
+    const team = world.teamOf.get(body)!
+    const index=numbers[team]!
+    numbers[team]=index+1
+    const visual = new PlayerVisual(def.colors,world.blockers.has(body),playerModel,
+      [19,12,88,4,27,31,9][index],def.name)
+    visuals.set(body, visual)
+    scene.add(visual.group)
   }
 
   // P1 input: both schemes instantiated, one active at a time
@@ -106,7 +106,7 @@ async function start() {
   const classic = new ClassicKeyboardInput()
   let scheme: ControlScheme = params.get('controls') === 'classic' ? 'classic' : 'mouse'
   const activeInput = () => (scheme === 'classic' ? classic : input)
-  const switcher = new PlayerSwitcher(teamSkaters[0])
+  const switcher = new PlayerSwitcher(teamSkaters[0], () => match.defendsOf(0))
   let controlled = switcher.current
   world.intents.set(controlled, activeInput().intent)
 
@@ -126,6 +126,11 @@ async function start() {
   puckMesh.castShadow = true
   puckMesh.scale.setScalar(2.2)
   scene.add(puckMesh)
+  const iceEffects = new IceEffects(scene)
+  const locator = new Mesh(new RingGeometry(0.21,0.25,32),
+    new MeshBasicMaterial({color:0x083855, transparent:true, opacity:0.62}))
+  locator.rotation.x = -Math.PI / 2
+  scene.add(locator)
 
   const aimRing = new Mesh(
     new RingGeometry(0.28, 0.36, 32),
@@ -143,28 +148,16 @@ async function start() {
     goalLights.set(side, light)
   }
 
-  // ---- match flow: Match installs its own world.onGoal handler
-  const periodParam = params.get('period')
-  const match = new Match(world, teamSkaters, [goalies[0]!, goalies[1]!], {
-    periodSeconds: periodParam ? parseInt(periodParam, 10) : 180,
-  })
+  world.onRelease = (body,kind)=>visuals.get(body)?.anim.playShot(kind)
+  world.onReceive = body=>visuals.get(body)?.anim.receive()
+  world.onPoke = body=>visuals.get(body)?.anim.playPoke()
 
-  // ---- AI: CPU team brain, human-team support brain, both goalies
-  const difficulty = DIFFICULTIES[params.get('difficulty') ?? 'medium'] ?? DIFFICULTIES['medium']!
-  const cpuBrain = new TeamBrain(1, teamSkaters[1], world, () => match.attackDirOf(1), difficulty, 7)
-  const mateBrain = new TeamBrain(0, teamSkaters[0], world, () => match.attackDirOf(0), difficulty, 13)
-  const goalieBrains = [
-    new GoalieBrain(goalies[0]!, world, () => match.defendsOf(0)),
-    new GoalieBrain(goalies[1]!, world, () => match.defendsOf(1)),
-  ]
-  for (const g of goalies) world.blockers.add(g)
-  cpuBrain.onShot = (s) => visuals.get(s)?.anim.playShot()
-  mateBrain.onShot = (s) => visuals.get(s)?.anim.playShot()
-
+  let bannerUntil = 0
+  let goalAt = -Infinity
   const showBanner = (text: string, seconds: number) => {
     banner.textContent = text
     banner.classList.add('show')
-    window.setTimeout(() => banner.classList.remove('show'), seconds * 1000)
+    bannerUntil = session.elapsed + seconds
   }
 
   match.onEvent = (e) => {
@@ -173,14 +166,9 @@ async function start() {
         showBanner('GOAL!', 2.2)
         const side = match.defendsOf(e.scoringTeam === 0 ? 1 : 0)
         goalLights.get(side)!.intensity = 60
-        window.setTimeout(() => {
-          for (const l of goalLights.values()) l.intensity = 0
-        }, 2200)
+        goalAt = session.elapsed
         sound.goalHorn()
-        // the building gets on its feet, then settles back down
         crowd.setExcitement(1)
-        window.setTimeout(() => crowd.setExcitement(0.35), 2600)
-        window.setTimeout(() => crowd.setExcitement(0), 4200)
         break
       }
       case 'offside':
@@ -191,12 +179,16 @@ async function start() {
         showBanner('ICING', 1.6)
         sound.whistle()
         break
+      case 'cover':
+        showBanner('PUCK COVERED', 1.6)
+        sound.whistle()
+        break
       case 'net':
         showBanner('PUCK ON NET', 1.6)
         sound.whistle()
         break
       case 'period_end':
-        showBanner(match.period >= 3 ? 'FINAL' : `END OF PERIOD ${match.period}`, 3)
+        showBanner(match.isOvertime() ? 'SHOOTOUT' : match.period === 3 ? (match.score[0] === match.score[1] ? 'TIED' : 'FINAL') : `END OF PERIOD ${match.period}`, 3)
         sound.whistle()
         break
       case 'period_start':
@@ -207,12 +199,12 @@ async function start() {
         break
       case 'game_over': {
         const [a, b] = match.score
-        const winner = a === b ? 'TIE' : a > b ? 'GLACIER WINS!' : 'NORTHBANK WINS!'
-        showBanner(winner, 6)
-        sound.goalHorn()
-        window.setTimeout(() => menu.show(), 5000)
-        mode = 'demo'
-        window.setTimeout(() => match.restart(), 6500)
+        if (!document.querySelector('#menu.hidden')) { restart(); return }
+        paused = true
+        // A clinching shootout goal emits both events on the same tick.
+        if (goalAt !== session.elapsed) sound.goalHorn()
+        const summary = match.statistics()
+        results(TEAMS.map(t => t.name), [a,b], summary, () => restart(), () => pauseMenu.onExit?.())
         break
       }
     }
@@ -222,11 +214,16 @@ async function start() {
   const sbA = document.getElementById('sb-a')!
   const sbB = document.getElementById('sb-b')!
   const sbClock = document.getElementById('sb-clock')!
+  const sbLive = document.getElementById('sb-live')!
+  const targetRing = new Mesh(new RingGeometry(0.54,0.61,32),new MeshBasicMaterial({color:0xffa629}))
+  targetRing.rotation.x = -Math.PI/2
+  scene.add(targetRing)
   const sbPeriod = document.getElementById('sb-period')!
 
   const post = createPostProcessing(renderer, scene, camera)
 
-  let prevShootHeld = false
+  const queued = new ShotBuffer()
+  const padQueue = new ShotBuffer()
 
   window.addEventListener('resize', () => {
     camera.aspect = window.innerWidth / window.innerHeight
@@ -238,6 +235,30 @@ async function start() {
   // `?menu=0` skips the menu straight into 1P (drive tests)
   let mode: GameMode = 'demo'
   const menu = new Menu()
+  let bloom = true
+  let tier = 'Medium'
+  const quality = new QualityControl((profile,level) => {
+    tier = level
+    keyLight.shadow.mapSize.setScalar(profile.shadow)
+    rink.setReflection(profile.reflection)
+    crowd.setDensity(profile.fans)
+    iceEffects.sprayCount = profile.spray
+    bloom = profile.bloom
+    renderer.setPixelRatio(Math.min(profile.scale,devicePixelRatio))
+    renderer.setSize(innerWidth,innerHeight)
+  })
+  const setup = exhibition(() => sound.mix(),level => quality.choose(level))
+  settings()
+  world.onCheck = checker => visuals.get(checker)?.anim.playCheck()
+  world.onStumble = victim => visuals.get(victim)?.anim.playStumble()
+  world.onAction = kind => {
+    if (match.phase !== 'play') return
+    sound.action(kind,world.lastSave)
+  }
+  world.puck.onMesh=(x,y,z,speed)=>{
+    if (!preferences.reduced) response.impact(x,y,z,speed)
+  }
+  world.puck.onPost = () => sound.post()
   if (params.get('ai') !== null) {
     menu.hide()
   } else if (params.get('menu') === '0') {
@@ -248,17 +269,75 @@ async function start() {
   // ---- audio (starts on first user gesture)
   const sound = new Sound()
   const resumeAudio = () => sound.resume()
-  window.addEventListener('pointerdown', resumeAudio)
+  window.addEventListener('pointerdown', e => {
+    resumeAudio()
+    if (e.target instanceof Element && e.target.closest('button')) sound.menuClick()
+  })
   window.addEventListener('keydown', resumeAudio)
   world.puck.onBoardHit = (speed, x) => sound.boardHit(speed, x / 30)
 
   // ---- player 2 (gamepad)
   const pad = new GamepadInput()
-  const switcher2 = new PlayerSwitcher(teamSkaters[1])
+  const switcher2 = new PlayerSwitcher(teamSkaters[1], () => match.defendsOf(1))
   let controlled2 = switcher2.current
-  let prevPadShoot = false
 
+  function restart(period?: number) {
+    setPaused(false)
+    banner.classList.remove('show')
+    bannerUntil = 0
+    goalAt = -Infinity
+    for (const light of goalLights.values()) light.intensity = 0
+    crowd.setExcitement(0)
+    iceEffects.reset()
+    response.reset()
+    for (const visual of visuals.values()) visual.anim.reset()
+    swapControlled(switcher.reset())
+    world.intents.set(controlled2, emptyIntent())
+    controlled2 = switcher2.reset()
+    if (mode === '2p') world.intents.set(controlled2, pad.intent)
+    session.drill = mode === 'practice' ? (document.querySelector<HTMLSelectElement>('#drill')!.value as Drill) : null
+    session.restart(period)
+    if (mode === 'shootout') match.beginShootout()
+    for (const [body, visual] of visuals) visual.group.visible = world.skaters.includes(body)
+    if (session.drill) {
+      showBanner(drills[session.drill], 1.2)
+      if (!orbit) {
+        follow.update(4, controlled.pos, world.puck.pos, match.defendsOf(0))
+        camera.updateMatrixWorld()
+      }
+    }
+  }
   menu.onStart = (r) => {
+    match.arcade = setup.rules.value === 'Arcade'
+    for (const team of [0,1] as const) {
+      const club = clubs[(team ? setup.away : setup.home).selectedIndex]!
+      const def = TEAMS[team]
+      const materials = new Set<MeshStandardMaterial>()
+      for (const body of visuals.keys()) {
+        if (world.teamOf.get(body) !== team) continue
+        visuals.get(body)!.paint?.(club.name,club)
+        visuals.get(body)!.group.traverse(node => {
+          if (!(node instanceof Mesh)) return
+          for (const mat of Array.isArray(node.material)?node.material:[node.material]) {
+            if (mat instanceof MeshStandardMaterial) materials.add(mat)
+          }
+        })
+      }
+      for (const mat of materials) {
+        for (const key of ['jersey','pants','accent'] as const) {
+          if (mat.color.getHex() === def.colors[key]) {
+            mat.color.setHex(club[key])
+            if (key === 'jersey' && mat.emissive.getHex() !== 0) mat.emissive.copy(mat.color)
+            break
+          }
+        }
+      }
+      def.name = club.name
+      Object.assign(def.colors, {jersey:club.jersey,pants:club.pants,accent:club.accent})
+      ;(team ? sbB : sbA).style.color = '#' + club.accent.toString(16).padStart(6,'0')
+    }
+    crowd.refreshClubs()
+    session.layout = 0
     mode = r.mode
     scheme = r.controls
     classic.clearQueued()
@@ -268,16 +347,29 @@ async function start() {
     mateBrain.diff = d
     pauseMenu.setSelected('difficulty', r.difficulty)
     pauseMenu.setSelected('controls', r.controls)
-    match.restart(r.periodSeconds)
+    restart(r.periodSeconds)
     sound.resume()
   }
 
   // pause menu (Escape) + pull goalie (F9 = your net, F10 = P2's net in 2P)
   let paused = false
   const pauseMenu = new PauseMenu()
+  document.getElementById('restart')!.onclick = () => confirmChange('RESTART',()=>restart())
   pauseMenu.setSelected('camera', follow.mode)
+  function resetInput() {
+    input.reset()
+    classic.reset()
+    pad.reset()
+    padQueue.clear()
+    queued.clear()
+  }
+  window.addEventListener('blur', resetInput)
+  window.addEventListener('gamepaddisconnected', event => {
+    if (pad.disconnect(event.gamepad.index)) padQueue.clear()
+  })
   const setPaused = (p: boolean) => {
-    paused = p
+    resetInput()
+    paused = session.paused = p
     if (p) pauseMenu.show()
     else pauseMenu.hide()
   }
@@ -292,26 +384,32 @@ async function start() {
     mateBrain.diff = d
   }
   pauseMenu.onControls = (v) => {
+    resetInput()
     scheme = v
-    classic.clearQueued()
     world.intents.set(controlled, activeInput().intent)
   }
   pauseMenu.onExit = () => {
     setPaused(false)
     mode = 'demo'
-    match.restart()
+    restart()
     menu.show()
   }
   window.addEventListener('keydown', (e) => {
-    if (e.code === 'Escape' && mode !== 'demo') setPaused(!paused)
-    const pull = e.code === 'F9' ? 0 : e.code === 'F10' && mode === '2p' ? 1 : -1
-    if (pull >= 0 && mode !== 'demo') {
+    if (!document.querySelector('#menu.hidden') || match.phase === 'game_over' || document.querySelector('dialog[open]')) return
+    const code = e.code==='Escape' ? e.code : command(e.code)
+    if (session.drill && !paused && !e.repeat && (code === 'KeyN' || code === 'KeyT')) {
+      if (code === 'KeyN') session.layout = (session.layout+1)%slotLayouts.length
+      restart()
+      return
+    }
+    if (code === 'KeyF' && !paused && !e.repeat && mode !== 'demo') match.attemptDraw(0,activeInput().intent.moveZ)
+    if (code === 'KeyR' && !match.shootout && !session.drill && !paused && mode !== 'demo' && !e.repeat && world.possession.owner !== controlled) swapControlled(switcher.requestSwitch(world))
+    if (code === 'Escape' && !e.repeat) setPaused(!paused)
+    const pull = code === 'F9' ? 0 : code === 'F10' && mode === '2p' ? 1 : -1
+    if (!e.repeat && pull !== -1 && !match.shootout && !match.isOvertime() && mode !== 'demo' && !session.drill && !paused) {
       e.preventDefault()
       const brain = goalieBrains[pull]!
-      brain.enabled = !brain.enabled
-      const goalie = goalies[pull]!
-      if (brain.enabled) world.blockers.add(goalie)
-      else world.blockers.delete(goalie)
+      session.pull(pull as 0 | 1,brain.enabled)
       showBanner(brain.enabled ? 'GOALIE RETURNS' : 'GOALIE PULLED', 1.6)
     }
   })
@@ -319,17 +417,19 @@ async function start() {
   const engine = new Engine()
 
   // ---- P1 aim resolution: mouse scheme aims at the cursor, classic scheme
-  // auto-aims (far goal corner for shots, most-open teammate for passes)
+  // auto-aims (open goal corner for shots, most-open teammate for passes)
   const shotAim = () => {
-    if (scheme === 'classic') return autoShotTarget(controlled, match.attackDirOf(0))
+    if (scheme === 'classic') return autoShotTarget(controlled, match.attackDirOf(0),
+      world.blockers.has(goalies[1]) ? goalies[1] : undefined,world.puck.pos)
     const i = input.intent
     return { x: i.aimX, z: i.aimZ }
   }
+  const eligibleMates = () => session.drill ? teamSkaters[0].filter(b => world.skaters.includes(b)) : teamSkaters[0]
   const passAim = () => {
     if (scheme === 'classic') {
       const best =
-        pickOpenMate(controlled, teamSkaters[0], teamSkaters[1], match.attackDirOf(0), 0) ??
-        pickOpenMate(controlled, teamSkaters[0], [], match.attackDirOf(0), 0)
+        pickOpenMate(controlled, eligibleMates(), teamSkaters[1], match.attackDirOf(0), 0) ??
+        pickOpenMate(controlled, eligibleMates(), [], match.attackDirOf(0), 0)
       return best ? leadPoint(best) : autoShotTarget(controlled, match.attackDirOf(0))
     }
     const i = input.intent
@@ -342,12 +442,12 @@ async function start() {
   const passReceiver = (): SkaterBody | null => {
     if (scheme === 'classic') {
       return (
-        pickOpenMate(controlled, teamSkaters[0], teamSkaters[1], match.attackDirOf(0), 0) ??
-        pickOpenMate(controlled, teamSkaters[0], [], match.attackDirOf(0), 0)
+        pickOpenMate(controlled, eligibleMates(), teamSkaters[1], match.attackDirOf(0), 0) ??
+        pickOpenMate(controlled, eligibleMates(), [], match.attackDirOf(0), 0)
       )
     }
     const i = input.intent
-    return coneReceiver(controlled, teamSkaters[0], i.aimX, i.aimZ)
+    return coneReceiver(controlled, eligibleMates(), i.aimX, i.aimZ)
   }
 
   // teammate best matching the aim direction, within a ~35° cone
@@ -384,7 +484,7 @@ async function start() {
 
   const swapControlled = (next: SkaterBody) => {
     if (next === controlled) return
-    world.intents.set(controlled, emptyIntent())
+    if (world.intents.has(controlled)) world.intents.set(controlled, emptyIntent())
     world.intents.set(next, activeInput().intent)
     controlled = next
   }
@@ -395,78 +495,116 @@ async function start() {
   // camera view is rotated (vertical NHL cam). Mouse aim needs no remap —
   // it raycasts through the camera.
   const p1ViewYaw = () => (orbit ? 0 : follow.viewYaw(match.defendsOf(0)))
-  const rotateMove = (i: { moveX: number; moveZ: number }, yaw: number) => {
-    if (yaw === 0) return
-    const c = Math.cos(yaw)
-    const s = Math.sin(yaw)
-    const x = i.moveX
-    const z = i.moveZ
-    i.moveX = x * c - z * s
-    i.moveZ = x * s + z * c
+  function releaseInput(body: SkaterBody, team: 0|1, x:number, z:number, charge:number, buffer = queued) {
+    if (world.passTarget && teamSkaters[team].includes(world.passTarget)) {
+      buffer.arm(world.passTarget,x,z)
+      return
+    }
+    const kind = world.intents.get(body)?.shotStyle ?? chargedKind(charge)
+    world.prepare(body,kind,x,z,charge,setup.assist.checked,kind==='slap'?charge*FULL_CHARGE_SECONDS:0)
   }
 
   const updateP1 = (dt: number) => {
     if (mode === 'demo') return
-    classic.hasPuck = world.possession.owner === controlled
+    classic.hasPuck = world.possession.owner === controlled || !!(world.passTarget && teamSkaters[0].includes(world.passTarget))
     const active = activeInput()
     active.update(dt)
     rotateMove(active.intent, p1ViewYaw())
 
-    swapControlled(switcher.update(world, dt))
-    if (scheme === 'classic' && classic.switchRequested) {
+    if (match.shootout && match.phase==='play') {
+      if (match.shootout.team!==0) {
+        active.consumeCharge()
+        return
+      }
+      swapControlled(teamSkaters[0][0]!)
+    } else if (session.drill) {
+      const owner = world.possession.owner
+      if (owner && teamSkaters[0].includes(owner)) swapControlled(owner)
+    } else swapControlled(switcher.update(world, dt, !!(active.intent.moveX || active.intent.moveZ)))
+    if (!match.shootout && !session.drill && scheme === 'classic' && classic.switchRequested) {
       swapControlled(switcher.requestSwitch(world))
     }
 
     const i = active.intent
-    const anim = () => visuals.get(controlled)?.anim
+    if (session.drill) {
+      pad.viewYaw = p1ViewYaw()
+      pad.update(dt, controlled, world.possession.owner === controlled ? world.puck.pos : undefined)
+      if (pad.deviceChanged) padQueue.clear()
+      if (match.phase !== 'play') pad.cancelShot()
+      if (pad.connected) {
+        const stick = pad.intent
+        i.trackPuck ||= stick.trackPuck
+        i.pokePressed ||= stick.pokePressed
+        i.checkPressed ||= stick.checkPressed
+        i.dekeDir ||= stick.dekeDir
+        if (stick.moveX || stick.moveZ) {
+          i.moveX = stick.moveX
+          i.moveZ = stick.moveZ
+          i.sprint = stick.sprint
+        }
+        if (pad.released) {
+          const charge = pad.consumeCharge()
+          i.shotStyle = stick.shotStyle
+          releaseInput(controlled,0,stick.aimX,stick.aimZ,charge,padQueue)
+        }
+        if (stick.passPressed) {
+          const mate = coneReceiver(controlled, eligibleMates(), stick.aimX, stick.aimZ)
+          if (mate) world.passTo(controlled, mate, stick.passStyle)
+          else world.pass(controlled, stick.aimX, stick.aimZ)
+        }
+      }
+    }
+    i.facing = i.trackPuck ? Math.atan2(world.puck.pos.z - controlled.pos.z, world.puck.pos.x - controlled.pos.x) : undefined
+    i.stickAim = scheme === 'mouse' && i.trackPuck
+      ? Math.atan2(i.aimZ - controlled.pos.z, i.aimX - controlled.pos.x) : undefined
+    if (match.phase !== 'play') {
+      active.consumeCharge()
+      return
+    }
 
-    if (prevShootHeld && !i.shootHeld) {
+    if (active.released) {
       const charge = active.consumeCharge()
       const t = shotAim()
-      // a quick LMB tap in the mouse scheme is a wrist shot
-      if (scheme === 'mouse' && input.wasTap) world.wristShot(controlled, t.x, t.z)
-      else world.shoot(controlled, t.x, t.z, charge)
-      anim()?.playShot()
+      releaseInput(controlled,0,t.x,t.z,charge)
     }
-    prevShootHeld = i.shootHeld
 
-    if (i.passPressed) {
+    if (i.passPressed && !match.shootout) {
       const receiver = passReceiver()
-      if (receiver) world.passTo(controlled, receiver)
+      if (receiver) world.passTo(controlled, receiver, i.passStyle)
       else {
         // no teammate that way: dump the puck to the cursor point
         const t = passAim()
         world.pass(controlled, t.x, t.z)
       }
-      anim()?.playShot()
     }
     if (i.wristShotPressed) {
       const t = shotAim()
-      world.wristShot(controlled, t.x, t.z)
-      anim()?.playShot()
+      releaseInput(controlled,0,t.x,t.z,0)
     }
     if (i.pokePressed) {
-      const ready = controlled.pokeCooldown <= 0
       world.pokeCheck(controlled)
-      if (ready) anim()?.playPoke()
     }
-    if (i.checkPressed) {
-      const ready = controlled.checkCooldown <= 0
-      const victim = world.bodyCheck(controlled)
-      if (ready) anim()?.playCheck()
-      if (victim) visuals.get(victim)?.anim.playStumble()
-    }
+    if (i.checkPressed) world.bodyCheck(controlled)
     if (i.dekeDir !== 0) world.deke(controlled, i.dekeDir)
   }
 
-  // one sim step — shared by the render loop and the headless test hook
-  const stepSim = (stepDt: number) => {
-    const playing = match.phase === 'play'
-    cpuBrain.update(stepDt, playing, mode === '2p' ? controlled2 : null)
-    mateBrain.update(stepDt, playing, mode === 'demo' ? null : controlled)
-    for (const gb of goalieBrains) gb.update(stepDt, playing)
-    world.step(stepDt)
-    match.step(stepDt)
+  session.onButterfly = g => visuals.get(g)?.anim.playButterfly()
+  session.afterPhysics = (stepDt, playing) => {
+    queued.step(stepDt,world,playing)
+    padQueue.step(stepDt,world,playing)
+  }
+
+  function stepSim(dt: number) {
+    if (paused) return
+    if (!teamSkaters[0].includes(controlled)) swapControlled(switcher.reset())
+    if (!teamSkaters[1].includes(controlled2)) {
+      if (world.intents.has(controlled2)) world.intents.set(controlled2,emptyIntent())
+      controlled2 = switcher2.reset()
+      if (mode === '2p') world.intents.set(controlled2,pad.intent)
+    }
+    updateP1(dt)
+    updateP2(dt)
+    session.step(dt, mode === 'demo' ? null : controlled, mode === '2p' ? controlled2 : null)
   }
 
   let frames = 0
@@ -478,68 +616,137 @@ async function start() {
   const stopAfter = framesParam ? parseInt(framesParam, 10) : Infinity
   let frameCount = 0
 
-  renderer.setAnimationLoop(() => {
-    const now = performance.now()
-    const dt = Math.min((now - lastTime) / 1000, 0.05)
-    lastTime = now
-
-    if (!paused) updateP1(dt)
-
+  function updateP2(dt: number) {
     // player 2 (gamepad) drives team 1 in 2P mode
     if (mode === '2p' && !paused) {
-      const next2 = switcher2.update(world)
+      pad.viewYaw = p1ViewYaw()
+      pad.update(dt, controlled2, world.possession.owner === controlled2 ? world.puck.pos : undefined)
+      if (pad.deviceChanged) padQueue.clear()
+      if (match.phase !== 'play') pad.cancelShot()
+      if (match.shootout && (match.phase!=='play' || match.shootout.team!==1)) {
+        pad.cancelShot()
+        return
+      }
+      const next2 = match.shootout ? teamSkaters[1][0]! : pad.switchRequested && world.possession.owner !== controlled2
+        ? switcher2.requestSwitch(world) : switcher2.update(world, dt, !!(pad.intent.moveX || pad.intent.moveZ))
       if (next2 !== controlled2) {
         world.intents.set(controlled2, emptyIntent())
         world.intents.set(next2, pad.intent)
         controlled2 = next2
       }
-      pad.viewYaw = p1ViewYaw()
-      pad.update(dt, controlled2)
-      if (prevPadShoot && !pad.intent.shootHeld) {
-        world.shoot(controlled2, pad.intent.aimX, pad.intent.aimZ, pad.consumeCharge())
-        visuals.get(controlled2)?.anim.playShot()
+      pad.intent.facing = pad.intent.trackPuck
+        ? Math.atan2(world.puck.pos.z - controlled2.pos.z, world.puck.pos.x - controlled2.pos.x) : undefined
+      if (match.phase === 'play') {
+        if (pad.intent.pokePressed) world.pokeCheck(controlled2)
+        if (pad.intent.checkPressed) world.bodyCheck(controlled2)
+        if (pad.intent.dekeDir) world.deke(controlled2,pad.intent.dekeDir)
       }
-      prevPadShoot = pad.intent.shootHeld
-      if (pad.intent.passPressed) {
+      if (pad.released) {
+        const charge = pad.consumeCharge()
+        releaseInput(controlled2,1,pad.intent.aimX,pad.intent.aimZ,charge,padQueue)
+      }
+      if (pad.intent.passPressed && match.phase === 'faceoff') match.attemptDraw(1,pad.intent.moveZ)
+      if (!match.shootout && pad.intent.passPressed && match.phase === 'play') {
         const rec2 = coneReceiver(controlled2, teamSkaters[1], pad.intent.aimX, pad.intent.aimZ)
-        if (rec2) world.passTo(controlled2, rec2)
+        if (rec2) world.passTo(controlled2, rec2, pad.intent.passStyle)
         else world.pass(controlled2, pad.intent.aimX, pad.intent.aimZ)
-        visuals.get(controlled2)?.anim.playShot()
       }
     }
 
-    const alpha = paused ? 1 : engine.advance(dt, stepSim)
+  }
 
-    // goalie butterfly saves
-    goalieBrains.forEach((gb, i) => {
-      if (gb.saveTriggered) visuals.get(goalies[i]!)?.anim.playButterfly()
-    })
+  function visibilityChanged() {
+    lastTime = performance.now()
+    engine.setHidden(document.hidden)
+  }
+  document.addEventListener('visibilitychange', visibilityChanged)
+  visibilityChanged()
 
+  function updateScoreboard() {
     // scoreboard
     const m = Math.floor(match.clock / 60)
     const s = Math.floor(match.clock % 60)
-    sbClock.textContent = `${m}:${s.toString().padStart(2, '0')}`
-    sbA.textContent = `GLA ${match.score[0]}`
-    sbB.textContent = `${match.score[1]} NOR`
-    sbPeriod.textContent = match.isOvertime() ? 'OT' : `P${match.period}`
+    sbClock.textContent = session.drill ? drills[session.drill] : `${m}:${s.toString().padStart(2, '0')}`
+    sbA.textContent = `${TEAMS[0].name.slice(0,3)} ${match.score[0]}`
+    sbB.textContent = `${match.score[1]} ${TEAMS[1].name.slice(0,3)}`
+    const owner = world.possession.owner
+    const club = owner ? world.teamOf.get(owner) : undefined
+    const possession = club === undefined ? 'LOOSE' : TEAMS[club].name.slice(0,3)+' PUCK'
+    const power = Math.max(activeInput().shootCharge,pad.shootCharge)
+    const {Shots,Saves,Completed,Passes} = match.ledger.totals
+    const pulled = goalieBrains.map((brain,t)=>brain.enabled ? '' : ' · '+TEAMS[t]!.name.slice(0,3)+' EMPTY').join('')
+    const status = power ? 'POWER '+Math.round(100*power)+'%' : world.passTarget ? 'PASS' : possession
+    const live = `${status}${pulled} · SHOTS ${Shots.join('–')} · SV ${Saves.join('–')} · PASS ${Completed[0]}/${Passes[0]} ${Completed[1]}/${Passes[1]}`
+    if (sbLive.textContent !== live) sbLive.textContent = live
+    targetRing.visible = !!world.passTarget
+    if (world.passTarget) targetRing.position.set(world.passTarget.pos.x,0.021,world.passTarget.pos.z)
+    const contest = match.shootout
+    sbPeriod.textContent = contest ? `SO ${contest.goals.join('–')} · ${TEAMS[contest.team].name}` : session.drill ? `#${session.layout+1} · T reset · N next` : match.delayedOffside !== null ? 'TAG UP' : match.phase === 'faceoff' && mode !== 'demo' ? 'DRAW · F' :
+      match.isOvertime() ? 'OT' : `P${match.period}`
+  }
+
+  renderer.setAnimationLoop(() => {
+    if (document.hidden) return
+    navigatePad()
+    const now = performance.now()
+    const elapsed = (now - lastTime) / 1000
+    const dt = paused ? 0 : Math.min(elapsed, 0.05)
+    lastTime = now
+    const stepStart = trace ? performance.now() : 0
+    const alpha = paused || manualClock ? 1 : engine.advance(elapsed, stepSim)
+
+
+
+    const cpuMs = trace ? performance.now()-stepStart : 0
+    response.update(dt)
+    crowd.setTime(preferences.reduced?0:session.elapsed)
+    if (bannerUntil && session.elapsed >= bannerUntil) {
+      banner.classList.remove('show')
+      bannerUntil = 0
+    }
+    if (Number.isFinite(goalAt)) {
+      const age = session.elapsed - goalAt
+      if (age >= 2.2) for (const light of goalLights.values()) light.intensity = 0
+      if (age >= 2.6) crowd.setExcitement(age < 4.2 ? 0.35 : 0)
+      if (age >= 4.2) goalAt = -Infinity
+    }
+    updateScoreboard()
 
     for (const [body, visual] of visuals) {
+      visual.group.visible = world.skaters.includes(body)
+      if (!visual.group.visible) continue
       visual.sync(body, alpha, dt, world.puck.pos)
     }
     const tmp = puckMesh.position
     tmp.copy(world.puck.prevPos).lerp(world.puck.pos, alpha)
+    locator.position.set(tmp.x,0.025,tmp.z)
+    locator.visible = preferences.contrast || !world.possession.owner
+    locator.material.color.setHex(preferences.contrast?0xff3d00:0x083855)
+    locator.scale.setScalar(preferences.contrast?1.55:1)
+    locator.material.opacity=preferences.contrast?1:0.62
+    controlRing.visible = mode !== 'demo' && world.skaters.includes(controlled)
+    controlRing.material.color.setHex(world.possession.owner === controlled ? 0x11d996 : 0x267ce5)
+    if (!paused && !preferences.reduced) iceEffects.update(dt, world.skaters)
+    const skating = !paused && mode !== 'demo' && match.phase==='play'
+    sound.skate(skating && controlled.braking,skating ? controlled.vel.length() : 0)
+    sound.ambience(!document.querySelector('#menu.hidden'),
+      !paused && match.phase==='play' && Math.abs(puckMesh.position.x)>19 && Math.abs(puckMesh.position.z)<6)
     controlRing.position.set(controlled.pos.x, 0.012, controlled.pos.z)
-    aimRing.visible = scheme === 'mouse' && mode !== 'demo'
+    aimRing.visible = world.skaters.includes(controlled) && scheme === 'mouse' && mode !== 'demo'
     aimRing.position.set(input.intent.aimX, 0.01, input.intent.aimZ)
     chargeFill.style.width = `${Math.round(activeInput().shootCharge * 100)}%`
 
+    follow.reduced = preferences.reduced
     if (orbit) orbit.controls.update()
-    else follow.update(dt, visuals.get(controlled)!.group.position, puckMesh.position, match.defendsOf(0))
+    else follow.update(dt, mode === 'demo' || !world.skaters.includes(controlled) ? puckMesh.position : visuals.get(controlled)!.group.position, puckMesh.position, match.defendsOf(0), world.puck.vel, world.passTarget?.pos)
 
-    post.render()
+    if (!document.hidden && !paused && !manualClock) quality.frame(elapsed)
+    if (bloom) post.render()
+    else renderer.render(scene,camera)
 
+    trace?.record(elapsed*1000,cpuMs,renderer.info.render.drawCalls,engine.droppedSeconds)
     frames++
-    fpsTime += dt
+    fpsTime += elapsed
     if (fpsTime >= 1) {
       badge.textContent = `${backend} · ${Math.round(frames / fpsTime)} fps`
       frames = 0
@@ -557,7 +764,13 @@ async function start() {
 
   // headless test hook
   interface GameTestApi {
-    player(): { x: number; z: number }
+    trace(): {backend:string,tier:string,samples:number[],overflow:boolean} | null
+    resources(): {textures:number,geometries:number,actors:number}
+    actors(): {sweater:boolean,visible:boolean}[]
+    project(x: number,z: number): {x:number,z:number}
+    statistics(): Record<string, number[]>
+    seed: number
+    player(index?: number): { x: number; z: number; index: number }
     p1move(): { x: number; z: number }
     puck(): { x: number; z: number }
     hasPossession(): boolean
@@ -571,7 +784,19 @@ async function start() {
     passStats(): { attempts: number; completed: number; intercepted: number; missed: number }
   }
   ;(window as unknown as { __game: GameTestApi }).__game = {
-    player: () => ({ x: controlled.pos.x, z: controlled.pos.z }),
+    trace:()=>trace ? {backend,tier,...trace.drain()} : null,
+    resources:()=>({textures:renderer.info.memory.textures,geometries:renderer.info.memory.geometries,actors:world.skaters.length}),
+    actors:()=>world.skaters.map(b=>({sweater:!!visuals.get(b)?.paint,visible:!!visuals.get(b)?.group.visible})),
+    project: (x,z) => {
+      const p = new Vector3(x,0,z).project(camera)
+      return { x: (1+p.x)*innerWidth/2, z: (1-p.y)*innerHeight/2 }
+    },
+    statistics: () => match.statistics(),
+    seed,
+    player: (index = teamSkaters[0].indexOf(controlled)) => {
+      const body = teamSkaters[0][index]!
+      return { x: body.pos.x, z: body.pos.z, index }
+    },
     // post-rotation P1 move intent (camera-view input remap verification)
     p1move: () => ({ x: activeInput().intent.moveX, z: activeInput().intent.moveZ }),
     puck: () => ({ x: world.puck.pos.x, z: world.puck.pos.z }),
@@ -582,9 +807,10 @@ async function start() {
       const stepDt = Engine.STEP
       const steps = Math.round(seconds / stepDt)
       for (let i = 0; i < steps; i++) {
-        updateP1(stepDt)
+        if (paused) break
         stepSim(stepDt)
       }
+      updateScoreboard()
     },
     match: () => ({
       phase: match.phase,

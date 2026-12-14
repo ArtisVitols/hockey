@@ -18,6 +18,7 @@ export interface IceMaterialResult {
   material: MeshPhysicalNodeMaterial
   // Must be added to the scene at the ice plane's position (y = 0).
   reflectionTarget: Object3D
+  setReflection(scale:number):void
 }
 
 // Layered glossy ice: painted markings in the albedo, skate scratches
@@ -55,5 +56,5 @@ export function createIceMaterial(paintTex: CanvasTexture, scratchTex: CanvasTex
     material.emissiveNode = reflection.rgb
   }
 
-  return { material, reflectionTarget: reflection.target }
+  return { material, reflectionTarget: reflection.target, setReflection(scale) { reflection.reflector.resolutionScale=scale } }
 }

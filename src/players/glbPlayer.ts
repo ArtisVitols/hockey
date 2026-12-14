@@ -64,6 +64,8 @@ export function buildGlbPlayer(gltf: GLTF, colors: ProceduralPlayerColors, goali
   // mesh-jersey weave (real fabric normal map) catches the arena lights
   const suit = new MeshStandardMaterial({
     color: colors.jersey,
+    emissive: colors.jersey,
+    emissiveIntensity: 0.32,
     roughness: 0.72,
     normalMap: surfaceTexture('jersey_normal', { repeat: [5, 5] }),
     normalScale: new Vector2(0.7, 0.7),

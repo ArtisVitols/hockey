@@ -1,3 +1,5 @@
+import type { SkaterBody } from '../physics/skaterBody'
+import type { ShotKind } from '../physics/shooting'
 import {
   AnimationMixer,
   LoopOnce,
@@ -9,7 +11,7 @@ import type { ClipSet } from './hockeyClips'
 
 const CROSSFADE = 0.22
 
-type LocoTier = 'idle' | 'glide' | 'skate' | 'sprint'
+type LocoTier = 'idle' | 'glide' | 'skate' | 'sprint' | 'backskate' | 'shuffleLeft' | 'shuffleRight' | 'crossLeft' | 'crossRight' | 'pivot'
 
 // Locomotion layer (idle ↔ glide ↔ skate ↔ sprint cross-faded by speed,
 // timeScale synced to ground velocity) + one-shot action layer + a fall
@@ -41,6 +43,12 @@ export class AnimController {
       glide: loop(clips.glide),
       skate: loop(clips.skate),
       sprint: loop(clips.sprint),
+      backskate: loop(clips.backskate),
+      shuffleLeft: loop(clips.shuffleLeft),
+      shuffleRight: loop(clips.shuffleRight),
+      crossLeft: loop(clips.crossLeft),
+      crossRight: loop(clips.crossRight),
+      pivot: loop(clips.pivot),
     }
     this.shot = once(clips.shot)
     this.poke = once(clips.poke)
@@ -56,7 +64,15 @@ export class AnimController {
     this.loco.idle.play()
   }
 
-  update(dt: number, speed: number, braking = false): void {
+  reset() {
+    this.mixer.stopAllAction()
+    this.tier = 'idle'
+    this.stopCooldown = this.fallTimer = 0
+    this.loco.idle.reset().play()
+  }
+
+  update(dt: number, speed: number, braking = false,
+    motion?: SkaterBody['motion'], lateral = 0): void {
     this.stopCooldown = Math.max(0, this.stopCooldown - dt)
     if (braking && this.stopCooldown <= 0 && this.fallTimer <= 0) {
       this.stopCooldown = 0.9
@@ -75,7 +91,12 @@ export class AnimController {
       return
     }
 
-    const want: LocoTier = speed > 9 ? 'sprint' : speed > 3 ? 'skate' : speed > 0.55 ? 'glide' : 'idle'
+    const want: LocoTier = motion === 'pivot' ? 'pivot' :
+      speed < 0.55 ? 'idle' : motion === 'glide' ? 'glide' :
+      motion === 'backskate' ? 'backskate' :
+      motion === 'shuffle' ? lateral < 0 ? 'shuffleLeft' : 'shuffleRight' :
+      motion === 'crossover' ? lateral < 0 ? 'crossLeft' : 'crossRight' :
+      speed > 9 ? 'sprint' : speed > 3 ? 'skate' : speed > 0.55 ? 'glide' : 'idle'
     if (want !== this.tier) {
       const from = this.loco[this.tier]
       const to = this.loco[want]
@@ -86,16 +107,26 @@ export class AnimController {
     // feet match the ice: stride cycles tuned for ~5.5 (skate) / 10 (sprint) m/s
     this.loco.skate.timeScale = Math.max(0.55, speed / 5.5)
     this.loco.sprint.timeScale = Math.max(0.7, speed / 10)
+    if (want.startsWith('shuffle') || want.startsWith('cross') || want==='backskate') {
+      this.loco[want].timeScale = Math.max(0.6,Math.min(1.45,speed/4.5))
+    }
     this.mixer.update(dt)
   }
 
-  playShot(): void {
-    this.shot.reset().fadeIn(0.05).play()
-    this.shot.fadeOut(0.5)
+  playShot(kind:ShotKind|'pass'): void {
+    // At release start at the strike pose rather than repeating the wind-up.
+    const action=this.shot.reset()
+    action.timeScale={pass:1.55,slap:0.85,snap:1.7,wrist:1.2,oneTimer:1.4,backhand:-1.15}[kind]
+    action.time=action.getClip().duration*0.43
+    action.play().fadeOut(0.31/Math.abs(action.timeScale))
+  }
+
+  receive() {
+    this.poke.reset().setEffectiveTimeScale(1.7).setEffectiveWeight(0.35).play().fadeOut(0.18)
   }
 
   playPoke(): void {
-    this.poke.reset().fadeIn(0.05).play()
+    this.poke.reset().setEffectiveTimeScale(1).setEffectiveWeight(1).fadeIn(0.05).play()
     this.poke.fadeOut(0.35)
   }
 

@@ -1,0 +1,240 @@
+import { GOAL } from '../config'
+import { placeDrill, type Drill } from './practice'
+import { World } from '../physics/world'
+import { Match } from './match'
+import { emptyIntent } from '../input/intent'
+import { TeamBrain } from '../ai/teamBrain'
+import { GoalieBrain } from '../ai/goalieBrain'
+import type { Difficulty } from '../ai/skaterBrain'
+import type { SkaterBody } from '../physics/skaterBody'
+import { SKATER_ROLES } from './teams'
+
+export class GameSession {
+  drill: Drill | null = null
+  layout = 0
+  private readonly drawPlans = [{at:0,side:0},{at:0,side:0}]
+  private readonly roster: SkaterBody[]
+  elapsed = 0
+  paused = false
+  readonly world: World
+  readonly match: Match
+  readonly teams: [SkaterBody[], SkaterBody[]]
+  readonly extras: [SkaterBody, SkaterBody]
+  readonly goalies: [SkaterBody, SkaterBody]
+  readonly brains: [TeamBrain, TeamBrain]
+  readonly keepers: [GoalieBrain, GoalieBrain]
+  onButterfly?: (body: SkaterBody) => void
+  afterPhysics?: (dt: number, playing: boolean) => void
+
+  constructor(readonly seed: number, difficulty: Difficulty, periodSeconds = 180) {
+    const world = this.world = new World(seed)
+    const add = (team: 0 | 1) => {
+      const body = world.addSkater(0, 0)
+      world.intents.set(body, emptyIntent())
+      world.teamOf.set(body, team)
+      return body
+    }
+    const home = SKATER_ROLES.map(() => add(0))
+    const goalie = add(0)
+    this.teams = [home, SKATER_ROLES.map(() => add(1))]
+    this.goalies = [goalie, add(1)]
+    this.roster = [...world.skaters]
+    this.extras = [add(0),add(1)]
+    world.skaters.length = this.roster.length
+    for (const extra of this.extras) world.intents.delete(extra)
+    for (const g of this.goalies) world.blockers.add(g)
+    const match = this.match = new Match(world, this.teams, this.goalies, { periodSeconds })
+    const coach = (t: 0 | 1) => new TeamBrain(t, this.teams[t], world,
+      () => match.attackDirOf(t), difficulty, seed * 37 + t)
+    const keeper = (t: 0 | 1) => new GoalieBrain(this.goalies[t], world, () => match.defendsOf(t))
+    this.brains = [coach(0), coach(1)]
+    this.keepers = [keeper(0), keeper(1)]
+    const lines = this.teams.map(team => [...team])
+    match.onLineChange = stage => {
+      if (stage === 'swap') {
+        for (const t of [0,1] as const) this.pull(t,false)
+        return
+      }
+      if (stage === 'attempt') return this.placeAttempt()
+      for (const extra of this.extras) world.intents.delete(extra)
+      for (const t of [0,1] as const) {
+        this.teams[t].splice(0,this.teams[t].length,...lines[t]!.slice(0,stage === 'regular' ? 5 : 3))
+        this.keepers[t].reset()
+        this.brains[t].reset()
+        world.blockers.add(this.goalies[t])
+      }
+      world.skaters.splice(0,world.skaters.length,...this.roster.filter(b =>
+        world.blockers.has(b) || this.teams[world.teamOf.get(b)!].includes(b)))
+    }
+    for (const t of [0,1] as const) this.keepers[t].onCover = () => match.cover(t)
+  }
+
+  pull(team: 0 | 1, out: boolean) {
+    if (this.drill || this.match.shootout || this.match.isOvertime()) return
+    const { world } = this
+    const goalie = this.goalies[team]
+    const extra = this.extras[team]
+    const line = this.teams[team]
+    if (line.includes(extra) === out) return
+    const departing = out ? goalie : extra
+    const entering = out ? extra : goalie
+    const index = world.skaters.indexOf(departing)
+    if (index < 0) return
+    if (world.possession.owner === departing) world.possession.release()
+    if (world.passTarget === departing) {
+      world.passTarget = null
+      world.passStats.missed++
+    }
+    world.skaters[index] = entering
+    world.pads.delete(goalie)
+    world.drop.delete(goalie)
+    this.keepers[team].reset()
+    this.keepers[team].enabled = !out
+    const end = this.match.defendsOf(team)
+    if (out) {
+      world.blockers.delete(goalie)
+      line.push(extra)
+      goalie.pos.set(0,0,14)
+      extra.pos.set(0,0,team ? -14 : 14)
+    } else {
+      world.blockers.add(goalie)
+      line.splice(line.indexOf(extra),1)
+      world.intents.delete(extra)
+      goalie.pos.set(end*(GOAL.lineX-0.9),0,0)
+    }
+    entering.prevPos.copy(entering.pos)
+    entering.vel.set(0,0,0)
+    entering.heading = end > 0 ? Math.PI : 0
+    entering.stunTimer = entering.stickOffset = 0
+    entering.checkCooldown = entering.pokeCooldown = entering.dekeCooldown = 0
+    world.intents.set(entering,emptyIntent())
+  }
+
+  private placeAttempt() {
+    const { world, match } = this
+    const team = match.shootout!.team
+    const dir = match.attackDirOf(team)
+    const shooter = this.teams[team][0]!
+    const keeper = this.goalies[1-team]!
+    world.skaters.splice(0,world.skaters.length,shooter,keeper)
+    world.blockers.clear()
+    world.blockers.add(keeper)
+    world.pads.clear()
+    world.drop.clear()
+    this.keepers[1-team]!.reset()
+    for (const body of world.skaters) {
+      body.pos.set(dir * (body === shooter ? 12 : GOAL.lineX - 0.9),0,0)
+      body.prevPos.copy(body.pos)
+      body.heading = (body === shooter ? dir : -dir) > 0 ? 0 : Math.PI
+      body.stickOffset = body.stunTimer = body.dekeCooldown = 0
+      body.vel.set(0,0,0)
+      Object.assign(world.intents.get(body)!, emptyIntent(), {facing:undefined,stickAim:undefined})
+    }
+    world.placePuck(13.05*dir,0)
+    world.possession.owner = shooter
+  }
+
+  private stepAttempt(dt: number, human: boolean) {
+    const { world, match } = this
+    const team = match.shootout!.team
+    const dir = match.attackDirOf(team)
+    const shooter = this.teams[team][0]!
+    const keeper = this.keepers[1-team]!
+    if (!human && world.possession.owner === shooter) {
+      const intent = world.intents.get(shooter)!
+      intent.moveX = dir
+      const lane = match.shootout!.attempts % 4 < 2 ? 1 : -1
+      intent.moveZ = lane*0.24
+      if (!world.preparingShot(shooter) && shooter.pos.x*dir >= 19 + (match.shootout!.attempts % 5)) {
+        const corner = world.random.next() < 0.65 ? -lane : lane
+        world.prepare(shooter,'wrist',GOAL.lineX*dir,corner*0.74)
+      }
+    }
+    keeper.update(dt,true)
+    if (keeper.saveTriggered) this.onButterfly?.(this.goalies[1-team]!)
+    world.step(dt)
+    this.afterPhysics?.(dt,true)
+  }
+
+  restart(periodSeconds?: number) {
+    this.elapsed = 0
+    this.paused = false
+    const { world } = this
+    world.skaters.splice(0,world.skaters.length,...this.roster)
+    world.random.state = this.seed
+    world.pads.clear()
+    for (const t of [0,1] as const) {
+      this.keepers[t].reset()
+      this.brains[t].reset()
+      world.blockers.add(this.goalies[t])
+    }
+    for (const body of world.skaters) {
+      body.stunTimer = body.checkCooldown = body.pokeCooldown = body.dekeCooldown = 0
+      body.braking = false
+      body.motion = 'glide'
+      body.stickOffset = 0
+      Object.assign(world.intents.get(body)!, emptyIntent(), {facing:undefined,stickAim:undefined})
+    }
+    this.match.restart(periodSeconds)
+    if (this.drill) placeDrill(this,this.drill,this.layout)
+  }
+
+  step(dt: number, home: SkaterBody | null = null, away: SkaterBody | null = null) {
+    const { world, match } = this
+    if (this.paused || match.phase === 'game_over') return
+    this.elapsed += dt
+    if (this.drill) {
+      if (match.phase === 'play') {
+        if (world.blockers.has(this.goalies[1])) {
+          this.keepers[1].update(dt,true)
+          if (this.keepers[1].saveTriggered) this.onButterfly?.(this.goalies[1])
+        }
+        world.step(dt)
+        this.afterPhysics?.(dt, true)
+      }
+      return
+    }
+    const playing = match.phase === 'play'
+    const liveDt = playing ? Math.min(dt,Math.max(0,match.clock)) : dt
+    if (match.shootout) {
+      if (playing && liveDt>0) this.stepAttempt(liveDt, !!(match.shootout.team === 0 ? home : away))
+      if (!playing || match.phase === 'play') match.step(dt)
+      return
+    }
+    for (const t of [0, 1] as const) {
+      if (match.phase === 'faceoff' && !(t ? away : home)) {
+        // Commit from elapsed time alone. The referee's drop timer stays private.
+        const plan = this.drawPlans[t]!
+        if (match.drawElapsed === 0) {
+          plan.at = 0.39 + world.random.next()*0.22
+          plan.side = Math.round(world.random.next()*2)-1
+        }
+        if (match.drawElapsed >= plan.at) match.attemptDraw(t,plan.side)
+      }
+      this.brains[t].lateMargin = match.period === 3 && match.clock <= 60
+        ? match.score[t] - match.score[1-t]! : 0
+      this.brains[t].tagUp = match.delayedOffside === t
+      this.brains[t].enforceEntry = !match.arcade
+    }
+    this.brains[1].update(dt, playing, away)
+    this.brains[0].update(dt, playing, home)
+    const setup = match.phase === 'faceoff' || match.phase === 'faceoff_setup'
+    for (const t of [0, 1] as const) {
+      const brain = this.keepers[t]
+      if (!brain.enabled) continue
+      const g = this.goalies[t]
+      brain.update(dt, playing)
+      if (brain.saveTriggered) this.onButterfly?.(g)
+
+    }
+    if (!setup) {
+      // The final tick can straddle the horn. Integrate only the live
+      // fraction so neither a late goal nor a late pickup can count.
+      if (liveDt>0) world.step(liveDt)
+      const owner = world.possession.owner
+      if (playing && owner && liveDt>0) match.ledger.control(world.teamOf.get(owner)!,liveDt)
+      this.afterPhysics?.(liveDt,playing && match.phase==='play' && match.clock>dt)
+    }
+    match.step(dt)
+  }
+}

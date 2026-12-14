@@ -210,6 +210,7 @@ function loftGrid(rows: Vector3[][]): BufferGeometry {
   }
 
   const geo = new BufferGeometry()
+  geo.userData.netRest = positions.slice()
   geo.setAttribute('position', new BufferAttribute(positions, 3))
   geo.setAttribute('uv', new BufferAttribute(uvs, 2))
   geo.setIndex(indices)
@@ -254,4 +255,58 @@ function makeNetTexture(): CanvasTexture {
   tex.wrapS = RepeatWrapping
   tex.wrapT = RepeatWrapping
   return tex
+}
+
+// Deform only the struck cage. The impulse travels out from the measured
+// contact and returns exactly to the rest mesh when it has decayed.
+export class NetResponse {
+  private panels: {side:number,position:BufferAttribute,rest:Float32Array}[]=[]
+  private contact = new Vector3()
+  private age = Infinity
+  private amplitude = 0
+
+  constructor(group:Group) {
+    for(const goal of group.children) goal.traverse(node=>{
+      if(!(node instanceof Mesh)) return
+      const rest=node.geometry.userData.netRest
+      if(rest) this.panels.push({side:Math.sign(goal.position.x),position:node.geometry.attributes.position,rest})
+    })
+  }
+
+  impact(x:number,y:number,z:number,speed:number) {
+    this.reset()
+    this.contact.set(GOAL.lineX-Math.abs(x),y,-Math.sign(x)*z)
+    this.side=Math.sign(x)
+    this.age=0
+    this.amplitude=Math.min(0.27,speed*0.012)
+  }
+  private side=0
+
+  reset() {
+    if(!Number.isFinite(this.age)) return
+    for(const {position,rest} of this.panels){
+      position.array.set(rest)
+      position.needsUpdate=true
+    }
+    this.age=Infinity
+  }
+
+  update(dt:number) {
+    if(!Number.isFinite(this.age) || dt<=0) return
+    this.age+=dt
+    if(this.age>=0.65) return this.reset()
+    for(const {side,position,rest} of this.panels) {
+      if(side!==this.side) continue
+      for(let i=0;i<position.count;i++){
+        const j=i*3
+        const x=rest[j]!,y=rest[j+1]!,z=rest[j+2]!
+        const dist=Math.hypot(x-this.contact.x,y-this.contact.y,z-this.contact.z)
+        const t=Math.max(0,this.age-dist/8)
+        const pulse=this.amplitude*Math.sin(t*37)*Math.exp(-t*9-dist*2.9)
+        const lateral=Math.abs(this.contact.z)>HW-0.1 && this.contact.x>-D+0.07
+        position.setXYZ(i,lateral?x:x-pulse,y,lateral?z+Math.sign(z)*pulse:z)
+      }
+      position.needsUpdate=true
+    }
+  }
 }
