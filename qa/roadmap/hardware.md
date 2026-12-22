@@ -11,3 +11,5 @@
 | Endurance | Continuous two-hour real rendering | Heap, listeners, timers, audio loops, GPU resources every ten minutes | Unverified |
 
 Each physical trace needs a build manifest, machine code, exact CPU and GPU, graphics driver, browser and OS versions, active renderer, refresh and power settings, quality, resolution, trial and seed. Attach frame data, startup time, p95 CPU, median FPS, p95 and p99 frame time, slow frame rate, GPU timing if available, dropped simulation time, draws, textures, heap and reference deltas. Keep the software probe separate from hardware acceptance. See [TESTING.md](../../TESTING.md).
+
+For a quick run on a player's own PC use the [play test checklist](play-checklist.md). It does not replace the traces above.
