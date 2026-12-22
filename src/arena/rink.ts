@@ -2,8 +2,11 @@ import {
   BufferGeometry,
   BufferAttribute,
   CanvasTexture,
+  Camera,
   Group,
+  InstancedMesh,
   Mesh,
+  Object3D,
   MeshStandardMaterial,
   MeshPhysicalMaterial,
   Shape,
@@ -12,6 +15,7 @@ import {
   DoubleSide,
   BoxGeometry,
   RepeatWrapping,
+  type Texture,
 } from 'three'
 import { RINK } from '../config'
 import { perimeterPoints } from '../physics/geometry'
@@ -26,9 +30,10 @@ export interface RinkResult {
   group: Group
   iceMesh: Mesh
   setReflection(scale:number):void
+  watch(camera:Camera):void
 }
 
-export function buildRink(): RinkResult {
+export function buildRink(marks: Texture): RinkResult {
   const group = new Group()
 
   // ---- ice sheet (rounded-rect shape so corners follow the boards)
@@ -37,7 +42,7 @@ export function buildRink(): RinkResult {
   remapShapeUVs(iceGeo)
   iceGeo.rotateX(-Math.PI / 2)
 
-  const { material: iceMat, reflectionTarget, setReflection } = createIceMaterial(paintIceTexture(), makeScratchTexture())
+  const { material: iceMat, reflectionTarget, setReflection, watch } = createIceMaterial(paintIceTexture(), makeScratchTexture(), marks)
   const iceMesh = new Mesh(iceGeo, iceMat)
   iceMesh.receiveShadow = true
   group.add(iceMesh)
@@ -80,14 +85,17 @@ export function buildRink(): RinkResult {
   // ---- glass stanchions
   const stanchionGeo = new BoxGeometry(0.06, RINK.glassHeight, 0.1)
   const stanchionMat = new MeshStandardMaterial({ color: 0x3a4048, roughness: 0.5, metalness: 0.6 })
+  const posts = new InstancedMesh(stanchionGeo, stanchionMat, Math.ceil(pts.length / 6))
+  const post = new Object3D()
   for (let i = 0; i < pts.length; i += 6) {
     const p = pts[i]!
     const next = pts[(i + 1) % pts.length]!
-    const post = new Mesh(stanchionGeo, stanchionMat)
     post.position.set(p.x, RINK.boardHeight + 0.06 + RINK.glassHeight / 2, p.z)
     post.rotation.y = -Math.atan2(next.z - p.z, next.x - p.x)
-    group.add(post)
+    post.updateMatrix()
+    posts.setMatrixAt(i / 6, post.matrix)
   }
+  group.add(posts)
 
   // ---- dark surround floor outside the boards
   const floorGeo = new ShapeGeometry(outerFloorShape())
@@ -103,7 +111,7 @@ export function buildRink(): RinkResult {
   floor.position.y = -0.01
   group.add(floor)
 
-  return { group, iceMesh, setReflection }
+  return { group, iceMesh, setReflection, watch }
 }
 
 function roundedRectShape(): Shape {

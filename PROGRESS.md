@@ -152,3 +152,17 @@ The A4 pause check caught a regression during this work: procedural corrections 
 Deviations from the plan: ambient occlusion is stored in vertex colours instead of a baked texture, folds and stitching are a generated normal map, and review images come from tools/viewer (the real renderer) instead of a Blender render script.
 
 Captures are in qa/players. F1 and F2 stay PARTIAL: real GPU footage (T7), frame rate (T8) and human review (M2) are still missing. The earlier note that nothing was deployed predates the 14 December push of 5cff071 to main, which triggers the Pages workflow. Its result was not checked here.
+
+### 2026-12-22 Ice, light, effects and graphics settings (branch graphics-ice)
+
+The player models were pushed to main as 2455da9 on the user's request. Pages run 51061599705 passed and the live skater.glb matches the local file by SHA-256.
+
+New: skate cuts and scraped snow drawn into one render texture that lasts until the next period; up to 6144 snow flakes with shader-computed flight; linear HDR arena environment with lamps at the real fixture positions; GTAO, SMAA, colour grade; instanced fixtures and glass posts; objects on the ice left out of the reflection pass; GPU timer. Graphics settings offer Auto, WebGPU or WebGL2, the presets and nine single options, in the main and pause menus. The panel states why WebGPU is not in use.
+
+Fixed: a lost graphics device left a blank canvas with a running fps counter. It now stops with a choice to reload or use WebGL2. Auto quality no longer bounces between a slow and a fast level; retries back off from 20 s.
+
+Evidence: type check, 214 unit tests, build, 14 browser cases, production preview, A4 pause check. The software profile probe reports 160 draw calls (181 before). First real WebGPU rendering on this workstation, through Chromium's software Vulkan driver; it matches WebGL2 in the captures in qa/ice.
+
+Deviations from the plan: snow uses launch data plus a vertex shader instead of a compute pass, which gives the same flight on both backends at lower cost. Temporal anti-aliasing was left out because it smears a fast puck; MSAA and SMAA are offered.
+
+Open: hardware frame rate and GPU time at each preset (T8), real GPU footage (T7), human review (M2).

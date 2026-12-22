@@ -1,7 +1,10 @@
 import { FrameTrace } from './render/frameTrace'
 import { command,preferences } from './input/preferences'
 import { confirmChange,settings,navigatePad } from './ui/navigation'
-import { QualityControl } from './render/quality'
+import { QualityControl, profiles, type Profile } from './render/quality'
+import { graphics, resolveProfile } from './render/graphics'
+import { NO_REFLECTION } from './render/layers'
+import { graphicsFailure, openGraphics, savedQuality } from './ui/graphics'
 import { chargedKind, FULL_CHARGE_SECONDS, ShotBuffer } from './input/release'
 import { drills, slotLayouts, type Drill } from './game/practice'
 import { GameSession } from './game/session'
@@ -16,11 +19,11 @@ import {
   PointLight,
   Vector3,
 } from 'three'
-import { createRenderer, backendName } from './render/renderer'
+import { createRenderer, GpuTimer, onGraphicsLost, requestedRenderer } from './render/renderer'
 import { createOrbitCamera } from './render/camera'
 import { FollowCamera, CAMERA_MODES, type CameraMode } from './render/followCamera'
 import { setupLighting } from './render/lighting'
-import { createPostProcessing } from './render/postfx'
+import { PostProcessing } from './render/postfx'
 import { buildRink } from './arena/rink'
 import { buildNets,NetResponse } from './arena/nets'
 import { Engine } from './core/engine'
@@ -37,7 +40,6 @@ import { GamepadInput } from './input/gamepad'
 import { Menu, PauseMenu, type GameMode } from './ui/menus'
 import { emptyIntent,rotateMove } from './input/intent'
 import { PUCK, GOAL } from './config'
-import { wantsWebGLFallback } from './core/quality'
 import { loadPlayerModel } from './core/assets'
 import type { SkaterBody } from './physics/skaterBody'
 
@@ -51,8 +53,8 @@ async function start() {
   const banner = document.getElementById('hud-banner')!
   const chargeFill = document.getElementById('charge-fill')!
 
-  const [renderer, playerModel] = await Promise.all([
-    createRenderer(container, wantsWebGLFallback()),
+  const [{ renderer, status }, playerModel] = await Promise.all([
+    createRenderer(container, requestedRenderer(location.search, graphics.renderer)),
     loadPlayerModel(),
   ])
   const scene = new Scene()
@@ -72,8 +74,11 @@ async function start() {
   const orbit = useOrbit ? createOrbitCamera(renderer.domElement) : null
   const camera = orbit ? orbit.camera : follow.camera
 
-  const keyLight = setupLighting(scene, manualClock ? 256 : 2048)
-  const rink = buildRink()
+  const keyLight = setupLighting(scene, manualClock ? 256 : 1024)
+  const iceEffects = new IceEffects(scene)
+  const rink = buildRink(iceEffects.marks.texture)
+  camera.layers.enable(NO_REFLECTION)
+  rink.watch(camera)
   scene.add(rink.group)
   const nets=buildNets()
   const response=new NetResponse(nets)
@@ -126,7 +131,6 @@ async function start() {
   puckMesh.castShadow = true
   puckMesh.scale.setScalar(2.2)
   scene.add(puckMesh)
-  const iceEffects = new IceEffects(scene)
   const locator = new Mesh(new RingGeometry(0.21,0.25,32),
     new MeshBasicMaterial({color:0x083855, transparent:true, opacity:0.62}))
   locator.rotation.x = -Math.PI / 2
@@ -192,6 +196,7 @@ async function start() {
         sound.whistle()
         break
       case 'period_start':
+        iceEffects.reset() // resurfaced between periods
         showBanner(match.isOvertime() ? 'OVERTIME' : `PERIOD ${match.period}`, 2)
         break
       case 'puck_drop':
@@ -218,9 +223,11 @@ async function start() {
   const targetRing = new Mesh(new RingGeometry(0.54,0.61,32),new MeshBasicMaterial({color:0xffa629}))
   targetRing.rotation.x = -Math.PI/2
   scene.add(targetRing)
+  for (const ring of [controlRing, locator, aimRing, targetRing]) ring.layers.set(NO_REFLECTION)
   const sbPeriod = document.getElementById('sb-period')!
 
-  const post = createPostProcessing(renderer, scene, camera)
+  const post = new PostProcessing(renderer, scene, camera)
+  const gpuTimer = new GpuTimer(renderer, status.gpuTiming)
 
   const queued = new ShotBuffer()
   const padQueue = new ShotBuffer()
@@ -235,19 +242,32 @@ async function start() {
   // `?menu=0` skips the menu straight into 1P (drive tests)
   let mode: GameMode = 'demo'
   const menu = new Menu()
-  let bloom = true
   let tier = 'Medium'
-  const quality = new QualityControl((profile,level) => {
-    tier = level
+  let preset: Profile = profiles.Medium
+  const applyGraphics = () => {
+    const profile = resolveProfile(preset, graphics, devicePixelRatio)
     keyLight.shadow.mapSize.setScalar(profile.shadow)
     rink.setReflection(profile.reflection)
     crowd.setDensity(profile.fans)
-    iceEffects.sprayCount = profile.spray
-    bloom = profile.bloom
-    renderer.setPixelRatio(Math.min(profile.scale,devicePixelRatio))
+    iceEffects.sprayAmount = profile.spray
+    iceEffects.marks.resize(profile.marks)
+    post.configure(profile)
+    renderer.setPixelRatio(profile.scale)
     renderer.setSize(innerWidth,innerHeight)
+    badge.hidden = graphics.display === 'Off'
+    gpuTimer.enabled = graphics.display === 'Detailed' || !!trace
+  }
+  const quality = new QualityControl((profile,level) => {
+    tier = level
+    preset = profile
+    applyGraphics()
   })
-  const setup = exhibition(() => sound.mix(),level => quality.choose(level))
+  quality.choose(savedQuality())
+  document.addEventListener('click', e => {
+    if (e.target instanceof Element && e.target.closest('[data-action=graphics]'))
+      openGraphics({ status, changed: applyGraphics, quality: level => quality.choose(level) })
+  })
+  const setup = exhibition(() => sound.mix())
   settings()
   world.onCheck = checker => visuals.get(checker)?.anim.playCheck()
   world.onStumble = victim => visuals.get(victim)?.anim.playStumble()
@@ -594,7 +614,7 @@ async function start() {
   let frames = 0
   let fpsTime = 0
   let lastTime = performance.now()
-  const backend = backendName(renderer)
+  const { backend } = status
 
   const framesParam = params.get('frames')
   const stopAfter = framesParam ? parseInt(framesParam, 10) : Infinity
@@ -731,14 +751,17 @@ async function start() {
     else follow.update(dt, mode === 'demo' || !world.skaters.includes(controlled) ? puckMesh.position : visuals.get(controlled)!.group.position, puckMesh.position, match.defendsOf(0), world.puck.vel, world.passTarget?.pos)
 
     if (!document.hidden && !paused && !manualClock) quality.frame(elapsed)
-    if (bloom) post.render()
-    else renderer.render(scene,camera)
+    iceEffects.render(renderer)
+    post.render()
+    gpuTimer.collect()
 
     trace?.record(elapsed*1000,cpuMs,renderer.info.render.drawCalls,engine.droppedSeconds)
     frames++
     fpsTime += elapsed
     if (fpsTime >= 1) {
-      badge.textContent = `${backend} · ${Math.round(frames / fpsTime)} fps`
+      const detail = graphics.display === 'Detailed' ? [gpuTimer.milliseconds ? `GPU ${gpuTimer.milliseconds.toFixed(1)} ms` : '',
+        `${renderer.info.render.drawCalls} draws`, `${renderer.domElement.width}×${renderer.domElement.height}`, tier].filter(Boolean) : []
+      badge.textContent = [backend, `${Math.round(frames / fpsTime)} fps`, ...detail].join(' · ')
       frames = 0
       fpsTime = 0
     }
@@ -751,6 +774,11 @@ async function start() {
   })
 
   loading.classList.add('hidden')
+  onGraphicsLost(renderer, () => {
+    renderer.setAnimationLoop(null)
+    graphicsFailure('GRAPHICS STOPPED', `The ${backend} driver stopped responding. Reload to continue, or switch to WebGL2 if this repeats.`)
+  })
+  if (status.requested === 'WebGPU' && status.problem) showBanner('WEBGPU UNAVAILABLE', 4)
 
   // headless test hook
   interface GameTestApi {
@@ -860,6 +888,7 @@ async function start() {
 
 start().catch((err) => {
   const loading = document.getElementById('loading')
-  if (loading) loading.textContent = `Failed to start: ${err instanceof Error ? err.message : String(err)}`
+  if (loading) loading.textContent = 'Failed to start'
+  graphicsFailure('THE GAME COULD NOT START', err instanceof Error ? err.message : String(err))
   console.error(err)
 })

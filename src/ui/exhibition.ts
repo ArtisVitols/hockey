@@ -8,17 +8,16 @@ export const clubs = [
   { name: 'FORGE', jersey: 0xffaa18, pants: 0x201735, accent: 0x532584 },
 ]
 
-export function exhibition(mix: () => void, quality: (level: string) => void) {
+export function exhibition(mix: () => void) {
   const panel = document.createElement('section')
   const options = clubs.map(c => '<option>' + c.name + '</option>').join('')
   panel.innerHTML = `<div class="fixture"><select aria-label="Home">${options}</select>
     VS <select aria-label="Away">${options}</select>
     <select aria-label="Rules"><option>Standard</option><option>Arcade</option></select></div>
-    <details><summary>Gameplay, audio &amp; graphics</summary>
-      <select aria-label="Quality"><option>Auto</option><option>Low</option><option>Medium</option><option>High</option></select>
-    </details>`
+    <button data-action="graphics">GRAPHICS SETTINGS</button>
+    <details><summary>Gameplay &amp; audio</summary></details>`
   document.querySelector('#menu h1')!.after(panel)
-  const [home, away, rules, graphics] = Array.from(panel.querySelectorAll('select')) as [HTMLSelectElement, HTMLSelectElement, HTMLSelectElement, HTMLSelectElement]
+  const [home, away, rules] = Array.from(panel.querySelectorAll('select')) as [HTMLSelectElement, HTMLSelectElement, HTMLSelectElement]
   const updatePreview = () => {
     for (const select of [home,away]) {
       const club = clubs[select.selectedIndex]!
@@ -33,7 +32,7 @@ export function exhibition(mix: () => void, quality: (level: string) => void) {
       preview.setAttribute('style',`--shirt:${hex(club.jersey)};--stripe:${hex(club.accent)};--pants:${hex(club.pants)}`)
     }
   }
-  for (const select of [home, away, rules, graphics]) {
+  for (const select of [home, away, rules]) {
     const key = 'hockey.' + select.ariaLabel
     select.selectedIndex = Number(localStorage.getItem(key) ?? (select === away ? 1 : 0))
     if (select.selectedIndex < 0) select.selectedIndex = select === away ? 1 : 0
@@ -45,12 +44,10 @@ export function exhibition(mix: () => void, quality: (level: string) => void) {
       }
       localStorage.setItem(key, String(select.selectedIndex))
       updatePreview()
-      if (select === graphics) quality(select.value)
     }
   }
   if (home.value === away.value) away.selectedIndex = (home.selectedIndex+1)%clubs.length
   updatePreview()
-  quality(graphics.value)
   for (const name of ['Master', 'Effects', 'Crowd', 'Music']) {
     const label = document.createElement('label')
     label.textContent = name

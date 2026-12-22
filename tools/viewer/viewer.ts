@@ -19,10 +19,10 @@ const spacing = Number(q.get('spacing') ?? 1.7)
 
 const marks: [string, number][] = [['script', performance.now()]]
 const mark = (name: string) => marks.push([name, performance.now()])
-const renderer = await createRenderer(document.getElementById('app')!, q.has('webgl'))
+const { renderer } = await createRenderer(document.getElementById('app')!, q.has('webgl') ? 'WebGL2' : 'Auto')
 mark('renderer')
 const scene = new Scene()
-const key = setupLighting(scene, q.has('fullenv') ? 2048 : 256)
+const key = setupLighting(scene, q.has('fullenv') ? 1024 : 256)
 scene.background = new Color(0x39424e)
 key.shadow.mapSize.setScalar(1024)
 const reach = poses.length * spacing / 2 + 2

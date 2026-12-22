@@ -293,6 +293,7 @@ export class PauseMenu {
         </div>
         <div class="menu-start">
           <button class="big" data-action="resume">RESUME</button>
+          <button data-action="graphics">GRAPHICS SETTINGS</button>
           <button id="restart">RESTART</button>
           <button class="big ghost" data-action="exit">EXIT TO MENU</button>
         </div>

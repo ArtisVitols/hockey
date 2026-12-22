@@ -6,7 +6,9 @@ A 3D ice hockey game that runs in the browser. Three.js (WebGPU with WebGL2 fall
 
 ## Features
 
-- Glossy NHL-broadcast-style ice with real-time planar reflections
+- Glossy NHL-broadcast-style ice with real-time planar reflections, skate cuts that stay for the whole period and snow from hard stops
+- HDR arena lighting, ambient occlusion and colour grading
+- Graphics settings with a renderer choice (Auto, WebGPU, WebGL2), presets, single options and a GPU timer
 - Regulation international (IIHF) rink — 61×30 m, rulebook ice markings, regulation goals and sticks
 - Full arena: white dasher boards with sponsor panels, puck scuffs and yellow kickplate; thousands of instanced fans in home/away ends who jump to their feet on goals; real CC0 PBR surface textures (rubber floor, concrete bowl, jersey weave, wood sticks)
 - Solid goal frames: skaters can't skate through the net, pucks only enter through the mouth, and a puck on top of the net is whistled dead
@@ -77,7 +79,7 @@ node tools/pausecam.mjs       # pause menu + camera-view input remap
 
 For the full local browser gate stop the development server, install the locked browser with `./node_modules/.bin/playwright-core install chromium`, then run `node tools/check-smoke.mjs`, `node tools/preview.mjs` after building, and `node tools/run-smoke.mjs`. Preserve failing logs and seed numbers. See [TESTING.md](TESTING.md) for extended cohorts and hardware checks.
 
-URL params: `?webgl=1` force WebGL2 · `?menu=0` skip menu · `?ai=1` AI demo · `?controls=classic` classic scheme · `?camview=broadcast|close|vertical` camera view · `?cam=x,y,z` debug orbit camera · `?frames=N` stop after N frames · `?difficulty=easy|medium|hard` · `?period=seconds`
+URL params: `?webgl=1` force WebGL2 · `?renderer=webgpu` force WebGPU · `?menu=0` skip menu · `?ai=1` AI demo · `?controls=classic` classic scheme · `?camview=broadcast|close|vertical` camera view · `?cam=x,y,z` debug orbit camera · `?frames=N` stop after N frames · `?difficulty=easy|medium|hard` · `?period=seconds`
 
 ## Credits
 
@@ -87,7 +89,7 @@ Deployment: every push to `main` builds and publishes to GitHub Pages via `.gith
 
 ## Exhibition update
 
-Pick two different clubs from Glacier, Northbank, Aurora and Forge. Standard enforces offside and icing. Arcade skips those two whistles. Open Gameplay, audio & graphics to adjust master, crowd, music and effect volumes or select Auto, Low, Medium or High quality. These settings and the matchup are saved in this browser.
+Pick two different clubs from Glacier, Northbank, Aurora and Forge. Standard enforces offside and icing. Arcade skips those two whistles. Open Gameplay & audio to adjust master, crowd, music and effect volumes. Open Graphics settings, also in the pause menu, to choose the renderer and single effects or select Auto, Low, Medium or High quality. These settings and the matchup are saved in this browser.
 
 - Tap F just before the puck drops for a better chance at the draw. Player two uses the pass button. Early taps use up the attempt.
 - R switches skaters without possession. Classic also supports S, and player two can use Y.
@@ -113,8 +115,8 @@ For exhibition select one player against the CPU or two players with a standard 
 
 In Standard, retreat across the attacking blue line when prompted to tag up. Touching the puck too early stops play. An empty net gives you a sixth skater. Press the same goalie key again to restore coverage. Overtime uses three skaters per side.
 
-Use Tab and Enter or the D-pad and A to navigate. Left and right adjust selections and ranges. B returns from the controls guide or cancels confirmation. Start pauses play. In Gameplay, audio & graphics, select a default key and activate its binding to change it. When a new key is already assigned, the two commands swap. Dead zone filters stick drift and sensitivity adjusts movement. High contrast emphasizes the puck and reduced motion limits camera effects. Settings use browser storage.
+Use Tab and Enter or the D-pad and A to navigate. Left and right adjust selections and ranges. B returns from the controls guide or cancels confirmation. Start pauses play. In Gameplay & audio, select a default key and activate its binding to change it. When a new key is already assigned, the two commands swap. Dead zone filters stick drift and sensitivity adjusts movement. High contrast emphasizes the puck and reduced motion limits camera effects. Settings use browser storage.
 
-If a controller disconnects, reconnect it, release the buttons and triggers, then press again. If controls are misassigned, remap them in settings. Clearing site data resets all local preferences. If startup stalls, reload with `?webgl=1` and try Low quality. A failed player model load uses the procedural rig. Click a control to enable browser audio. The hosted version can differ from this working tree.
+If a controller disconnects, reconnect it, release the buttons and triggers, then press again. If controls are misassigned, remap them in settings. Clearing site data resets all local preferences. WebGPU needs an https:// or localhost address; Graphics settings shows why it is not in use. If startup stalls, reload with `?webgl=1` and try Low quality. A failed player model load uses the procedural rig. Click a control to enable browser audio. The hosted version can differ from this working tree.
 
 The sweater graphics, stick and rink effects and Web Audio score are generated by project code. No new external art or sound files are required.

@@ -1,19 +1,38 @@
-export const profiles = {
-  Low: { shadow:512, reflection:0.22, fans:0.45, spray:2, bloom:false, scale:0.75 },
-  Medium: { shadow:1024, reflection:0.35, fans:0.75, spray:5, bloom:true, scale:1 },
-  High: { shadow:2048, reflection:0.5, fans:1, spray:8, bloom:true, scale:1.5 },
+export interface Profile {
+  shadow: number      // shadow map size in pixels
+  reflection: number  // ice reflection resolution, 0 switches the pass off
+  fans: number        // share of spectators drawn
+  spray: number       // snow amount, 1 = full
+  marks: number       // width of the skate mark texture in pixels
+  bloom: boolean
+  ao: boolean
+  aa: 'off' | 'smaa' | 'msaa'
+  scale: number       // render resolution, limited by the display's pixel ratio
 }
-type Level=keyof typeof profiles
+
+export const profiles = {
+  Low: { shadow:512, reflection:0.22, fans:0.45, spray:0.25, marks:2048, bloom:false, ao:false, aa:'msaa', scale:0.75 },
+  Medium: { shadow:1024, reflection:0.35, fans:0.75, spray:0.5, marks:2048, bloom:true, ao:false, aa:'msaa', scale:1 },
+  High: { shadow:2048, reflection:0.5, fans:1, spray:1, marks:4096, bloom:true, ao:true, aa:'msaa', scale:1.5 },
+} satisfies Record<string, Profile>
+export type Level=keyof typeof profiles
+
+// seconds before Auto retries a level that was too slow; doubles on each failure
+const RETRY=20
 
 export class QualityControl {
   private auto=false
   private level:Level='Medium'
   private elapsed=0
   private frames=0
-  constructor(private apply:(profile:typeof profiles[Level],level:Level)=>void) {}
+  private sinceDrop=Infinity
+  private failures:Record<Level,number>={Low:0,Medium:0,High:0}
+  constructor(private apply:(profile:Profile,level:Level)=>void) {}
 
   choose(setting:string) {
     this.auto=setting==='Auto'
+    this.sinceDrop=Infinity
+    this.failures={Low:0,Medium:0,High:0}
     this.set(setting==='Low'||setting==='High'?setting:'Medium')
   }
 
@@ -26,11 +45,19 @@ export class QualityControl {
   frame(seconds:number) {
     if(!this.auto || seconds<=0 || seconds>1) return
     this.elapsed+=seconds
+    this.sinceDrop+=seconds
     this.frames++
     if(this.elapsed<5.1) return
     const fps=this.frames/this.elapsed
     this.frames=this.elapsed=0
-    if(fps<44 && this.level!=='Low') this.set(this.level==='High'?'Medium':'Low')
-    if(fps>58 && this.level!=='High') this.set(this.level==='Low'?'Medium':'High')
+    if(fps<44 && this.level!=='Low') {
+      this.failures[this.level]++
+      this.sinceDrop=0
+      this.set(this.level==='High'?'Medium':'Low')
+    } else if(fps>58 && this.level!=='High') {
+      const next=this.level==='Low'?'Medium':'High'
+      const failed=this.failures[next]
+      if(!failed || this.sinceDrop>=RETRY*2**(failed-1)) this.set(next)
+    }
   }
 }

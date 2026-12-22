@@ -10,7 +10,12 @@ try {
     const {exhibition}=await import('/src/ui/exhibition.ts')
     const menu=new Menu()
     const pause=new PauseMenu()
-    exhibition(()=>{},()=>{})
+    exhibition(()=>{})
+    const {openGraphics}=await import('/src/ui/graphics.ts')
+    window.levels=[]
+    window.changes=0
+    window.graphics=()=>openGraphics({status:{requested:'Auto',backend:'WebGL2',device:'',problem:'test reason',gpuTiming:false},
+      changed:()=>window.changes++,quality:level=>window.levels.push(level)})
     settings()
     window.started=[]
     menu.onStart=options=>{window.started.push(options.mode); pause.show()}
@@ -56,9 +61,6 @@ try {
   await page.evaluate(()=>{
     const details=document.querySelector('#menu details')
     details.open=true
-    const quality=details.querySelector('[aria-label=Quality]')
-    quality.selectedIndex=2
-    quality.dispatchEvent(new Event('change'))
     details.querySelectorAll('input[type=range]').forEach((el,i)=>{
       el.value=el.id==='sensitivity'?'1.3':el.id==='deadzone'?'0.26':String(55+i)
       el.dispatchEvent(new Event('input'))
@@ -67,13 +69,35 @@ try {
     details.querySelector('button').click()
   })
   await page.keyboard.press('KeyS')
+  const choose=(label,value)=>page.selectOption(`.graphics-card [aria-label="${label}"]`,value)
+  await page.evaluate(()=>window.graphics())
+  await choose('Quality','Medium')
+  await choose('Ambient occlusion','On')
+  await choose('Resolution','75%')
+  const noReload=await page.isHidden('.graphics-card [data-reload]')
+  await choose('Renderer','WebGPU')
+  const panel=await page.evaluate(()=>({levels:window.levels,changes:window.changes,text:document.querySelector('.gpu-status').textContent}))
+  check('graphics changes apply live, renderer asks for reload',noReload && await page.isVisible('.graphics-card [data-reload]') &&
+    panel.levels.join()==='Medium' && panel.changes===2 && panel.text.includes('test reason'),panel)
+  await page.keyboard.press('Escape')
+  check('graphics closes with Escape',await page.evaluate(()=>!document.querySelector('dialog[open]')))
   await page.reload()
   await mount()
+  await page.evaluate(()=>{
+    window.graphics()
+    for(let i=0;i<30 && !document.activeElement.matches('[aria-label=Shadows]');i++) window.press(13)
+    window.press(15)
+  })
+  const kept=()=>page.evaluate(()=>Array.from(document.querySelectorAll('.graphics-card select'),el=>el.value).slice(0,7).join())
+  check('graphics restored and changed by controller',await kept()==='WebGPU,Medium,75%,Preset,Low,Preset,On',await kept())
+  await page.click('.graphics-card [data-reset]')
+  check('graphics reset',await kept()==='Auto,Auto,Preset,Preset,Preset,Preset,Preset',await kept())
+  await page.keyboard.press('Escape')
   const saved=await page.evaluate(async()=>{
     const {command}=await import('/src/input/preferences.ts')
     const panel=document.querySelector('#menu details')
-    return [command('KeyS'),command('KeyW'),panel.querySelector('[aria-label=Quality]').value,
+    return [command('KeyS'),command('KeyW'),
       ...Array.from(panel.querySelectorAll('input'),el=>el.type==='checkbox'?el.checked:el.value)]
   })
-  check('all preferences restored',JSON.stringify(saved)===JSON.stringify(['KeyW','KeyS','Medium','55','56','57','58',false,'0.26','1.3',true,true]),saved)
+  check('all preferences restored',JSON.stringify(saved)===JSON.stringify(['KeyW','KeyS','55','56','57','58',false,'0.26','1.3',true,true]),saved)
 } finally {await browser.close()}
