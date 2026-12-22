@@ -1,4 +1,4 @@
-"""Download the CC0 MakeHuman body data used by build_players.py.
+"""Download the CC0 MakeHuman body data used by build_players.py and build_arena.py.
 
 Only data files are extracted from the MPFB archive (base mesh, morph targets,
 Mixamo-named rig and weights). No add-on code is installed or run.
@@ -17,6 +17,8 @@ FILES = [
     T + 'caucasian-male-young.target.gz',
     T + 'universal-male-young-averagemuscle-averageweight.target.gz',
     T + 'universal-male-young-maxmuscle-averageweight.target.gz',
+    T + 'caucasian-female-young.target.gz',
+    T + 'universal-female-young-averagemuscle-averageweight.target.gz',
 ]
 out = Path(__file__).parent / 'source'
 blob = Path(sys.argv[1]).read_bytes() if len(sys.argv) > 1 else urllib.request.urlopen(URL, timeout=120).read()

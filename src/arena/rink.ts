@@ -21,6 +21,7 @@ import { RINK } from '../config'
 import { perimeterPoints } from '../physics/geometry'
 import { paintIceTexture, makeScratchTexture } from './icePainter'
 import { createIceMaterial } from '../render/iceMaterial'
+import { BENCH } from './benches'
 import { surfaceTexture } from '../core/textures'
 
 // metres of boards covered by one repeat of the painted boards texture
@@ -68,7 +69,7 @@ export function buildRink(marks: Texture): RinkResult {
   group.add(rail)
 
   // ---- plexiglass above the boards
-  const glassGeo = wallRibbon(pts, RINK.boardHeight + 0.06, RINK.boardHeight + 0.06 + RINK.glassHeight, true)
+  const glassGeo = wallRibbon(pts, RINK.boardHeight + 0.06, RINK.boardHeight + 0.06 + RINK.glassHeight, true, 0, openAtBench)
   const glassMat = new MeshPhysicalMaterial({
     color: 0xdfeaf2,
     transparent: true,
@@ -90,6 +91,7 @@ export function buildRink(marks: Texture): RinkResult {
   for (let i = 0; i < pts.length; i += 6) {
     const p = pts[i]!
     const next = pts[(i + 1) % pts.length]!
+    post.scale.setScalar(openAtBench(p, next) ? 0 : 1)
     post.position.set(p.x, RINK.boardHeight + 0.06 + RINK.glassHeight / 2, p.z)
     post.rotation.y = -Math.atan2(next.z - p.z, next.x - p.x)
     post.updateMatrix()
@@ -112,6 +114,12 @@ export function buildRink(marks: Texture): RinkResult {
   group.add(floor)
 
   return { group, iceMesh, setReflection, watch }
+}
+
+// no glass in front of the players' benches
+function openAtBench(a: { x: number; z: number }, b: { x: number; z: number }): boolean {
+  const x = Math.abs(a.x + b.x) / 2
+  return a.z < 0 && b.z < 0 && Math.abs(a.z + RINK.halfWidth) < 0.01 && x > BENCH[0] && x < BENCH[1]
 }
 
 function roundedRectShape(): Shape {
@@ -162,6 +170,7 @@ function wallRibbon(
   y1: number,
   faceInward: boolean,
   outset = 0,
+  skip?: (a: { x: number; z: number }, b: { x: number; z: number }) => boolean,
 ): BufferGeometry {
   const n = pts.length
   const positions = new Float32Array((n + 1) * 2 * 3)
@@ -199,7 +208,7 @@ function wallRibbon(
     positions.set([p.x + ox, y1, p.z + oz], (i * 2 + 1) * 3)
     uvs.set([u, 0], (i * 2 + 0) * 2)
     uvs.set([u, 1], (i * 2 + 1) * 2)
-    if (i < n) {
+    if (i < n && !skip?.(p, next)) {
       const a = i * 2
       // perimeterPoints() runs counter-clockwise seen from above, so the
       // (a, a+1, a+2) order faces OUT of the rink; inward needs the flip

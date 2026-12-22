@@ -166,3 +166,15 @@ Evidence: type check, 214 unit tests, build, 14 browser cases, production previe
 Deviations from the plan: snow uses launch data plus a vertex shader instead of a compute pass, which gives the same flight on both backends at lower cost. Temporal anti-aliasing was left out because it smears a fast puck; MSAA and SMAA are offered.
 
 Open: hardware frame rate and GPU time at each preset (T8), real GPU footage (T7), human review (M2).
+
+### 2026-12-22 Arena, crowd and officials (branch graphics-arena)
+
+Phase 2 was pushed to main as 5cfc3ad on the user's request. Pages run 51068723242 passed every check, then failed while publishing because GitHub did not find the uploaded artifact. A re-run succeeded and the live bundle matches the local build (index-C01Anggh.js).
+
+New: a seating bowl around the whole rink including corners; spectators from the CC0 MakeHuman body in three variants with seated and cheering shapes; goal reactions by club; team benches with substitutes in club kits and an opening in the glass; penalty boxes with scorekeepers; concourse windows and roof; a live centre cube and LED ribbon with score, period and goal messages; one referee and two linesmen. Officials are not part of the simulation, so rules, AI and physics are unchanged. Graphics settings can switch them off.
+
+Evidence: type check, 221 unit tests, build, 14 browser cases, production preview with all five models, A4 pause check. The software profile probe reports 199 draw calls (160 before). Captures from both backends are in qa/arena.
+
+Not included from the plan: extra glass supports, since the existing posts already stand at every panel joint. Substitutes of one club share a jersey number because they are one merged mesh.
+
+Open: hardware frame rate with the heavier stands (T8), officials and crowd reviewed in motion by a person (M2).

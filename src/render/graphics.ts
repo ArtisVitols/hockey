@@ -12,6 +12,7 @@ export const choices = {
   bloom: ['Preset', 'Off', 'On'],
   ice: ['Preset', 'Low', 'Medium', 'High'],
   crowd: ['Preset', 'Low', 'Medium', 'High'],
+  officials: ['On', 'Off'],
   display: ['FPS', 'Off', 'Detailed'],
 } as const
 export type Option = keyof typeof choices

@@ -40,7 +40,10 @@ import { GamepadInput } from './input/gamepad'
 import { Menu, PauseMenu, type GameMode } from './ui/menus'
 import { emptyIntent,rotateMove } from './input/intent'
 import { PUCK, GOAL } from './config'
-import { loadPlayerModel } from './core/assets'
+import { loadArenaModels, loadPlayerModel } from './core/assets'
+import { buildBenches } from './arena/benches'
+import { Officials } from './arena/officials'
+import { Scoreboard } from './arena/scoreboard'
 import type { SkaterBody } from './physics/skaterBody'
 
 import { IceEffects } from './render/iceEffects'
@@ -53,9 +56,10 @@ async function start() {
   const banner = document.getElementById('hud-banner')!
   const chargeFill = document.getElementById('charge-fill')!
 
-  const [{ renderer, status }, playerModel] = await Promise.all([
+  const [{ renderer, status }, playerModel, arenaModel] = await Promise.all([
     createRenderer(container, requestedRenderer(location.search, graphics.renderer)),
     loadPlayerModel(),
+    loadArenaModels(),
   ])
   const scene = new Scene()
 
@@ -83,8 +87,10 @@ async function start() {
   const nets=buildNets()
   const response=new NetResponse(nets)
   scene.add(nets)
-  const crowd = buildCrowd()
-  scene.add(crowd.group)
+  const scoreboard = new Scoreboard()
+  const crowd = buildCrowd(arenaModel, scoreboard.ribbon)
+  const benches = buildBenches(arenaModel, playerModel)
+  scene.add(crowd.group, scoreboard.group, benches.group)
 
   // ---- teams: bodies + visuals; human controls team 0
   const seed = Number(params.get('seed') ?? crypto.getRandomValues(new Uint32Array(1))[0]) >>> 0
@@ -105,6 +111,13 @@ async function start() {
     visuals.set(body, visual)
     scene.add(visual.group)
   }
+
+  // referee and linesmen: scenery that skates, never part of the simulation
+  const officials = new Officials()
+  const officialVisuals = playerModel ? officials.bodies.map((_, i) => new PlayerVisual(
+    { jersey: 0x14161a, pants: 0x14161a, accent: 0x14161a, skin: 0xd9a37e }, false, playerModel, [7, 44, 58][i]!, '', i ? 'linesman' : 'referee')) : []
+  for (const visual of officialVisuals) scene.add(visual.group)
+  const onIce: SkaterBody[] = []
 
   // P1 input: both schemes instantiated, one active at a time
   const input = new KeyboardMouseInput(camera)
@@ -158,6 +171,7 @@ async function start() {
 
   let bannerUntil = 0
   let goalAt = -Infinity
+  let goalBy: 0 | 1 = 0
   const showBanner = (text: string, seconds: number) => {
     banner.textContent = text
     banner.classList.add('show')
@@ -172,7 +186,8 @@ async function start() {
         goalLights.get(side)!.intensity = 60
         goalAt = session.elapsed
         sound.goalHorn()
-        crowd.setExcitement(1)
+        goalBy = e.scoringTeam ?? 0
+        crowd.setExcitement(1, goalBy)
         break
       }
       case 'offside':
@@ -309,6 +324,7 @@ async function start() {
     for (const light of goalLights.values()) light.intensity = 0
     crowd.setExcitement(0)
     iceEffects.reset()
+    officials.reset()
     response.reset()
     for (const visual of visuals.values()) visual.anim.reset()
     swapControlled(switcher.reset())
@@ -340,6 +356,7 @@ async function start() {
       ;(team ? sbB : sbA).style.color = '#' + club.accent.toString(16).padStart(6,'0')
     }
     crowd.refreshClubs()
+    benches.refreshClubs()
     session.layout = 0
     mode = r.mode
     scheme = r.controls
@@ -687,6 +704,13 @@ async function start() {
     const contest = match.shootout
     sbPeriod.textContent = contest ? `SO ${contest.goals.join('–')} · ${TEAMS[contest.team].name}` : session.drill ? `#${session.layout+1} · T reset · N next` : match.delayedOffside !== null ? 'TAG UP' : match.phase === 'faceoff' && mode !== 'demo' ? 'DRAW · F' :
       match.isOvertime() ? 'OT' : `P${match.period}`
+    scoreboard.update({
+      names: [TEAMS[0].name, TEAMS[1].name], colors: [TEAMS[0].colors.jersey, TEAMS[1].colors.jersey],
+      score: [match.score[0], match.score[1]], shots: [Shots[0]!, Shots[1]!],
+      clock: `${m}:${s.toString().padStart(2, '0')}`,
+      period: contest ? 'SHOOTOUT' : session.drill ? 'TRAINING' : match.isOvertime() ? 'OVERTIME' : `PERIOD ${match.period}`,
+      goal: session.elapsed - goalAt < 2.6 ? goalBy : null,
+    }, preferences.reduced ? 0 : session.elapsed)
   }
 
   renderer.setAnimationLoop(() => {
@@ -711,7 +735,7 @@ async function start() {
     if (Number.isFinite(goalAt)) {
       const age = session.elapsed - goalAt
       if (age >= 2.2) for (const light of goalLights.values()) light.intensity = 0
-      if (age >= 2.6) crowd.setExcitement(age < 4.2 ? 0.35 : 0)
+      if (age >= 2.6) crowd.setExcitement(age < 4.2 ? 0.45 : 0, goalBy)
       if (age >= 4.2) goalAt = -Infinity
     }
     updateScoreboard()
@@ -736,7 +760,18 @@ async function start() {
     locator.material.opacity=preferences.contrast?1:0.62
     controlRing.visible = mode !== 'demo' && world.skaters.includes(controlled)
     controlRing.material.color.setHex(world.possession.owner === controlled ? 0x11d996 : 0x267ce5)
-    if (!paused && !preferences.reduced) iceEffects.update(dt, world.skaters)
+    const crew = graphics.officials === 'On' && !session.drill
+    officials.update(dt, puckShown, world.skaters, match.phase.startsWith('faceoff'))
+    officialVisuals.forEach((visual, i) => {
+      visual.group.visible = crew
+      if (!crew) return
+      visual.setDistance(visual.group.position.distanceTo(camera.position))
+      visual.sync(officials.bodies[i]!, 1, dt, puckShown)
+    })
+    onIce.length = 0
+    onIce.push(...world.skaters)
+    if (crew && officialVisuals.length) onIce.push(...officials.bodies)
+    if (!paused && !preferences.reduced) iceEffects.update(dt, onIce)
     const skating = !paused && mode !== 'demo' && match.phase==='play'
     sound.skate(skating && controlled.braking,skating ? controlled.vel.length() : 0)
     sound.ambience(!document.querySelector('#menu.hidden'),

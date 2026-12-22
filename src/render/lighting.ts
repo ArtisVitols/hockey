@@ -50,7 +50,7 @@ export function setupLighting(scene: Scene, envWidth = 1024): DirectionalLight {
 
 // Emissive light-bank meshes above the rink — their glow is what the planar
 // reflection shows streaking across the ice. NHL ceilings are dense with
-// light banks, so build a full truss grid plus a center-hung jumbotron.
+// light banks, so build a full truss grid.
 function buildLightFixtures(): Group {
   const group = new Group()
   const bankGeo = new BoxGeometry(3.6, 0.22, 1.5)
@@ -70,31 +70,6 @@ function buildLightFixtures(): Group {
   BANK_Z.forEach((z, row) => BANK_X.forEach((x, i) =>
     banks.setMatrixAt(row * BANK_X.length + i, at.makeTranslation(x, BANK_Y, z))))
   group.add(trusses, banks)
-
-  // center-hung jumbotron: dark cube with four glowing screen faces
-  const jumbotron = new Group()
-  const body = new Mesh(
-    new BoxGeometry(7, 4.5, 7),
-    new MeshStandardMaterial({ color: 0x14161a, roughness: 0.6, metalness: 0.3 }),
-  )
-  jumbotron.add(body)
-  const screenMat = new MeshStandardMaterial({
-    color: 0x000000,
-    emissive: 0x99bbee,
-    emissiveIntensity: 2.2,
-    roughness: 0.4,
-  })
-  const screenGeo = new BoxGeometry(6.2, 3.2, 0.15)
-  for (let i = 0; i < 4; i++) {
-    const screen = new Mesh(screenGeo, screenMat)
-    screen.rotation.y = (i * Math.PI) / 2
-    screen.position.set(Math.sin((i * Math.PI) / 2) * 3.55, 0, Math.cos((i * Math.PI) / 2) * 3.55)
-    jumbotron.add(screen)
-  }
-  // hang it above the vertical follow-cam's height (y=15) — any lower and it
-  // blocks that camera's up-ice sightline across center
-  jumbotron.position.set(0, 18, 0)
-  group.add(jumbotron)
 
   return group
 }

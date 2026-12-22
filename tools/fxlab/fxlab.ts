@@ -11,7 +11,11 @@ import { PostProcessing } from '../../src/render/postfx'
 import { NO_REFLECTION } from '../../src/render/layers'
 import type { Profile } from '../../src/render/quality'
 import { buildRink } from '../../src/arena/rink'
-import { loadPlayerModel } from '../../src/core/assets'
+import { loadArenaModels, loadPlayerModel } from '../../src/core/assets'
+import { buildBenches } from '../../src/arena/benches'
+import { buildCrowd } from '../../src/arena/crowd'
+import { Officials } from '../../src/arena/officials'
+import { Scoreboard } from '../../src/arena/scoreboard'
 import { PlayerVisual } from '../../src/players/playerVisual'
 import { SkaterBody } from '../../src/physics/skaterBody'
 import { clubs } from '../../src/ui/exhibition'
@@ -37,6 +41,27 @@ const rink = buildRink(fx.marks.texture)
 scene.add(rink.group)
 rink.watch(camera)
 rink.setReflection(Number(q.get('reflection') ?? 0.5))
+
+if (q.has('arena')) { // stands, benches, scoreboard and officials; cheer=0..1, team=0|1
+  const arena = await loadArenaModels()
+  const board = new Scoreboard()
+  const crowd = buildCrowd(arena, board.ribbon)
+  crowd.setDensity(Number(q.get('fans') ?? 1))
+  crowd.setExcitement(Number(q.get('cheer') ?? 0), q.has('team') ? Number(q.get('team')) as 0 | 1 : undefined)
+  for (let t = 0; t < 2; t += 0.05) crowd.setTime(t)
+  board.update({ names: ['GLACIER', 'NORTHBANK'], colors: [clubs[0]!.jersey, clubs[1]!.jersey], score: [3, 2], shots: [21, 18],
+    clock: '7:42', period: 'PERIOD 2', goal: q.has('goal') ? Number(q.get('goal')) as 0 | 1 : null }, 0)
+  scene.add(crowd.group, board.group, buildBenches(arena, models).group)
+  if (models) new Officials().bodies.forEach((body, i) => {
+    const visual = new PlayerVisual({ jersey: 0x14161a, pants: 0x14161a, accent: 0x14161a, skin: 0xd9a37e }, false, models, [7, 44, 58][i]!, '', i ? 'linesman' : 'referee')
+    if (q.has('crew')) body.pos.set(i * 1.3 - 1.3, 0, 3)
+    if (q.has('crew')) body.heading = 1.2
+    if (i === 1) { body.motion = 'stride'; body.vel.set(5, 0, 0) }
+    body.prevPos.copy(body.pos)
+    for (let t = 0; t < 0.6; t += 1 / 60) visual.sync(body, 1, 1 / 60, scene.position)
+    scene.add(visual.group)
+  })
+}
 
 const list = (q.get('fx') ?? 'ao,bloom').split(',')
 const post = new PostProcessing(renderer, scene, camera)

@@ -8,7 +8,7 @@ import { buildSkaterClips, buildGoalieClips } from './hockeyClips'
 import { AnimController } from './animController'
 import { holdShaft } from './ik'
 import { sampleStroke, windupAmount, type BladeOffset } from './stickMotion'
-import type { KitColors } from './kit'
+import type { KitColors, Official } from './kit'
 import type { SkaterBody } from '../physics/skaterBody'
 
 // `?noanim=1` freezes rigs at rest pose (debug aid)
@@ -61,16 +61,18 @@ export class PlayerVisual {
   private sweater?: ReturnType<typeof sweater>
   private colors: KitColors
 
-  constructor(colors: ProceduralPlayerColors, private goalie = false, models: PlayerModels | null = null, number=1, name='HOME') {
+  constructor(colors: ProceduralPlayerColors, private goalie = false, models: PlayerModels | null = null, number=1, name='HOME', official?: Official) {
     this.colors = { ...colors }
     let root: Object3D
     if (models) {
-      this.body = buildGlbPlayer(models, goalie, number)
+      this.body = buildGlbPlayer(models, goalie, number, official)
       root = this.body.root
       this.rig = this.body.rig
       this.contact = new IceContact(root, this.rig)
-      this.stick = buildStick(models, goalie, this.body.kit)
-      this.group.add(this.stick.group)
+      if (!official) {
+        this.stick = buildStick(models, goalie, this.body.kit)
+        this.group.add(this.stick.group)
+      }
     } else {
       const { mesh } = buildProceduralPlayer(colors, goalie)
       const wrapper = new Group()
@@ -153,9 +155,10 @@ export class PlayerVisual {
       this.headBone.rotation.y = this.headYaw
     }
 
-    if (!this.stick || !this.body || !this.contact || NO_ANIM) return
+    if (!this.body || !this.contact || NO_ANIM) return
     this.group.updateWorldMatrix(true, true)
     this.contact.apply(!this.anim.down && !this.anim.kneeling)
+    if (!this.stick) return
     const ease = 1 - Math.exp(-14 * dt)
     this.onPuck += ((hasPuck && !this.goalie ? 1 - windup : 0) - this.onPuck) * ease
     this.backhand += ((body.stickOffset < -0.35 ? 1 : 0) - this.backhand) * ease

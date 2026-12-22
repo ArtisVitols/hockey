@@ -3,7 +3,7 @@ import { clone as cloneSkeleton } from 'three/addons/utils/SkeletonUtils.js'
 import type { PlayerModels } from '../core/assets'
 import { captureRig, type Rig } from './rigMap'
 import { captureArm, type Arm } from './ik'
-import { createKit, type Kit } from './kit'
+import { createKit, type Kit, type Official } from './kit'
 
 export interface BuiltPlayer {
   root: Group
@@ -29,7 +29,7 @@ export function detailLevel(distance: number, current = 0): number {
 // Clone a Blender-built player. Geometry is shared by the whole team, each
 // clone has its own skeleton and kit textures. The files are authored at game
 // scale, standing on the ice, facing +Z (glTF forward).
-export function buildGlbPlayer(models: PlayerModels, goalie: boolean, number: number): BuiltPlayer {
+export function buildGlbPlayer(models: PlayerModels, goalie: boolean, number: number, official?: Official): BuiltPlayer {
   const clone = cloneSkeleton((goalie ? models.goalie : models.skater).scene)
   const root = new Group()
   const inner = new Group()
@@ -38,7 +38,7 @@ export function buildGlbPlayer(models: PlayerModels, goalie: boolean, number: nu
   inner.rotation.y = Math.PI / 2 // characters face +X in the game
   root.updateWorldMatrix(true, true)
 
-  const kit = createKit(number, goalie)
+  const kit = createKit(number, goalie, official)
   const levels: Mesh[][] = Array.from({ length: DETAIL_LEVELS }, () => [])
   const byName = new Map<string, Object3D>()
   // Poses and lunges stay within this sphere, measured from the ice.
@@ -63,7 +63,8 @@ export function buildGlbPlayer(models: PlayerModels, goalie: boolean, number: nu
 
   // arms-down baseline: the models rest in a T-pose; every clip composes on
   // top. The right arm extends toward +Z, so +X rotation brings it down.
-  const down = 1.15
+  // officials carry no stick, so their arms hang closer to the body
+  const down = official ? 1.48 : 1.15
   b.armL!.baselineWorldQ = new Quaternion().setFromAxisAngle(_axisX, -down)
   b.armR!.baselineWorldQ = new Quaternion().setFromAxisAngle(_axisX, down)
 

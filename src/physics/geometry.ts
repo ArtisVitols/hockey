@@ -21,11 +21,12 @@ export function boardsNormal(x: number, z: number): { nx: number; nz: number } {
 }
 
 // Sample the rounded-rect perimeter as a closed polyline (counter-clockwise
-// seen from above), for building board/glass wall ribbons.
-export function perimeterPoints(segmentsPerCorner = 16, segmentsPerSide = 24): Array<{ x: number; z: number }> {
-  const hl = RINK.halfLength
-  const hw = RINK.halfWidth
-  const r = RINK.cornerRadius
+// seen from above), for building board/glass wall ribbons. `outset` moves the
+// line that many metres outside the boards.
+export function perimeterPoints(segmentsPerCorner = 16, segmentsPerSide = 24, outset = 0): Array<{ x: number; z: number }> {
+  const hl = RINK.halfLength + outset
+  const hw = RINK.halfWidth + outset
+  const r = RINK.cornerRadius + outset
   const pts: Array<{ x: number; z: number }> = []
 
   const arc = (cx: number, cz: number, a0: number, a1: number) => {

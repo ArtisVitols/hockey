@@ -37,7 +37,14 @@ LEVELS = (1.0, 0.33, 0.11)
 
 
 # ---------------------------------------------------------------- body source
-def load_body():
+MALE = [
+    ('caucasian-male-young', 1.0),
+    ('universal-male-young-averagemuscle-averageweight', 0.45),
+    ('universal-male-young-maxmuscle-averageweight', 0.55),
+]
+
+
+def load_body(shape=MALE):
     verts, faces, group = [], [], ''
     for line in open(SRC / 'base.obj'):
         if line.startswith('v '):
@@ -47,11 +54,7 @@ def load_body():
         elif line.startswith('f '):
             faces.append((group, [int(v.split('/')[0]) - 1 for v in line.split()[1:]]))
     v = np.array(verts)
-    for name, amount in [
-        ('caucasian-male-young', 1.0),
-        ('universal-male-young-averagemuscle-averageweight', 0.45),
-        ('universal-male-young-maxmuscle-averageweight', 0.55),
-    ]:
+    for name, amount in shape:
         for line in gzip.open(SRC / f'{name}.target.gz', 'rt'):
             if line.startswith('#') or not line.strip():
                 continue
@@ -915,4 +918,5 @@ def main():
             p.export(target)
 
 
-main()
+if __name__ == '__main__':
+    main()

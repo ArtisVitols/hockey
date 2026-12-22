@@ -17,7 +17,7 @@ try {
     await page.addInitScript(()=>localStorage.setItem('hockey.Quality','1'))
     await page.goto('http://localhost:5193/showcase/?webgl=1&seed=1&manualClock&frames=2')
     await page.waitForFunction(()=>window.__game,{},{timeout:120000,polling:200})
-    check('nested model and textures',['skater.glb','goalie.glb','sticks.glb'].every(name=>models.has(name)) && bad.length===0,[...models,...bad])
+    check('nested model and textures',['skater.glb','goalie.glb','sticks.glb','crowd.glb','props.glb'].every(name=>models.has(name)) && bad.length===0,[...models,...bad])
     check('production lineup',await page.evaluate(()=>window.__game.actors().length===12))
   } finally {await browser.close()}
 } finally {await server.close()}

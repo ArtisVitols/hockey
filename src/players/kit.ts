@@ -101,6 +101,28 @@ function paintPalette(ctx: CanvasRenderingContext2D, colors: KitColors, number: 
 // ---- jersey sewing pattern: front panel above, back panel below
 const JERSEY = { width: 1024, height: 1216, halfSpan: 0.8, bottom: 0.72, scale: 640 }
 
+// black and white stripes with a crest number; the referee wears orange bands
+function paintStripes(ctx: CanvasRenderingContext2D, number: number, referee: boolean) {
+  const { width, height, scale } = JERSEY
+  const panel = height / 2
+  ctx.fillStyle = '#f1f3f4'
+  ctx.fillRect(0, 0, width, height)
+  ctx.fillStyle = '#111317'
+  const stripe = 0.056 * scale
+  for (let x = width / 2 - stripe / 2 - stripe * 16; x < width; x += stripe * 2) ctx.fillRect(x, 0, stripe, height)
+  if (referee) {
+    ctx.fillStyle = '#ff5a1c'
+    for (const s of [-1, 1]) ctx.fillRect(width / 2 + s * 0.42 * scale - 0.045 * scale, 0, 0.09 * scale, height)
+  }
+  ctx.fillStyle = '#111317'
+  ctx.fillRect(width / 2 - 0.1 * scale, panel + 0.2 * scale, 0.2 * scale, 0.17 * scale)
+  ctx.fillStyle = '#ffffff'
+  ctx.font = `900 ${Math.round(0.14 * scale)}px "Arial Black", Arial, sans-serif`
+  ctx.textAlign = 'center'
+  ctx.textBaseline = 'middle'
+  ctx.fillText(String(number), width / 2, panel + 0.29 * scale)
+}
+
 function paintJersey(ctx: CanvasRenderingContext2D, name: string, colors: KitColors, number: number, goalie: boolean) {
   const { width, scale } = JERSEY
   const panel = JERSEY.height / 2
@@ -191,9 +213,11 @@ export interface Kit {
   paint(name: string, colors: KitColors): void
 }
 
+export type Official = 'referee' | 'linesman'
+
 // One palette and one jersey texture per player. Club changes repaint them in
 // place, so materials, geometry and pipelines are never rebuilt.
-export function createKit(number: number, goalie: boolean): Kit {
+export function createKit(number: number, goalie: boolean, official?: Official): Kit {
   const palette = canvasTexture(SIZE, SIZE, true)
   const cloth = canvasTexture(JERSEY.width, JERSEY.height, true)
   const map = surfaceMap()
@@ -211,7 +235,8 @@ export function createKit(number: number, goalie: boolean): Kit {
     materials: { kit, jersey, glass },
     paint(name, colors) {
       paintPalette(palette.ctx, colors, number)
-      paintJersey(cloth.ctx, name, colors, number, goalie)
+      if (official) paintStripes(cloth.ctx, number, official === 'referee')
+      else paintJersey(cloth.ctx, name, colors, number, goalie)
       palette.texture.needsUpdate = cloth.texture.needsUpdate = true
     },
   }
