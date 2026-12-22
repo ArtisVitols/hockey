@@ -5,7 +5,8 @@ import { once } from 'node:events'
 const server = await createServer({ server: { host: 'localhost', strictPort: true, hmr: false } })
 try {
   await server.listen()
-  const suite = ['graphics','broadcast','event-audio','poses','audio', 'navigation', 'menu-paths', 'modes', 'exhibition', 'training', 'drive', 'classic-drive', 'pausecam', 'passrate', 'soak']
+  // graphics and speedtest draw the heaviest frames: keep them apart when run side by side
+  const suite = ['graphics','broadcast','controller','event-audio','poses','audio', 'navigation', 'menu-paths', 'modes', 'speedtest', 'exhibition', 'training', 'drive', 'classic-drive', 'pausecam', 'passrate', 'soak']
   const selected=process.argv.slice(2)
   for(const name of selected) if(!suite.includes(name)) throw Error('Unknown smoke script '+name)
   // JOBS=n runs scripts side by side. Each one drives its own browser with a

@@ -3,20 +3,13 @@
 Use Chrome or Edge: https://artisvitols.github.io/hockey/
 Reload the page once first, so the newest version loads.
 
-## 1. Speed (10 minutes)
+## 1. Speed (3 minutes)
 
-Main menu, GRAPHICS SETTINGS: Quality **High**, Performance display **Detailed**.
-Start 1 PLAYER, play one minute per row, and copy the line shown on screen (backend, fps, GPU ms, draws, size).
+1. Main menu, GRAPHICS SETTINGS, **SPEED TEST**.
+2. Leave the tab in front and do not resize the window. It reloads once in the middle.
+3. Press **COPY RESULTS** and send the text, plus your monitor's refresh rate (Hz).
 
-| Setup | Line on screen | Smooth? |
-|---|---|---|
-| Renderer Auto | | |
-| Renderer WebGPU, reload | | |
-| Renderer WebGL2, reload | | |
-| Fastest renderer, Crowd Low | | |
-
-Also note: graphics card, monitor resolution and refresh rate (Hz), browser.
-Expected: about 60 fps or more on High. If Auto does not say WebGPU, copy the reason shown at the top of Graphics settings.
+It tries High, High with a small crowd, High at double resolution, Medium and Low, on WebGPU and WebGL2. Your own settings stay as they were. Use a full-screen window (F11) for the most useful numbers.
 
 ## 2. Playing (20 minutes)
 
@@ -47,18 +40,20 @@ Write what you saw, or OK.
 
 ## 4. Controller (10 minutes)
 
-A controller is player 2, or works alone in TRAINING.
+It works in every one-player mode, and is player 2 in 2 PLAYERS.
 
 | Step | Result |
 |---|---|
-| TRAINING: skate, shoot (RT), pass (LB), deke (B + D-pad left/right) | |
+| 1 PLAYER: skate, shoot (RT), pass (LB), switch player (Y), deke (B + D-pad left/right) | |
+| Aiming with the right stick feels right | |
 | Sticks released: player stands still | |
-| 2 PLAYERS: unplug it during play, plug it back in | |
+| Unplug it during play, plug it back in | |
+| 2 PLAYERS: it moves only player 2 | |
 | Any button skips a goal replay | |
 
 ## 5. Long run (2 hours, leave it alone)
 
-Open https://artisvitols.github.io/hockey/?ai=1&period=2400 and keep the tab in front, with sleep mode off.
+Open https://artisvitols.github.io/hockey/?ai=1&period=2400 and keep the tab in front, with sleep mode off. Set Performance display to **Detailed** first.
 
 | Time | Line on screen |
 |---|---|

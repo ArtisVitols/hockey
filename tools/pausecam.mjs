@@ -43,6 +43,8 @@ try {
   const resumed = await page.evaluate(() => document.getElementById('pause-menu').classList.contains('hidden'))
   const saved = await page.evaluate(() => localStorage.getItem('hockey.camera'))
   console.log(`RESUME: hidden=${resumed} savedCamera=${saved}`)
+  const message = await page.evaluate(() => document.querySelector('dialog[open]')?.textContent ?? '')
+  check('no message over the game', !message, message)
   check('VERTICAL MOVE REMAP', upIce)
   check('pause freeze', menuVisible && c1 === c2)
   check('resume and camera', resumed && saved === 'broadcast')

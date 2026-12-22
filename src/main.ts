@@ -2,7 +2,7 @@ import { FrameTrace } from './render/frameTrace'
 import { command,preferences } from './input/preferences'
 import { confirmChange,settings,navigatePad } from './ui/navigation'
 import { QualityControl, profiles, type Profile } from './render/quality'
-import { graphics, resolveProfile } from './render/graphics'
+import { graphics, readGraphics, resolveProfile } from './render/graphics'
 import { NO_REFLECTION } from './render/layers'
 import { graphicsFailure, openGraphics, savedQuality } from './ui/graphics'
 import { chargedKind, FULL_CHARGE_SECONDS, ShotBuffer } from './input/release'
@@ -46,6 +46,7 @@ import { buildBenches } from './arena/benches'
 import { Officials } from './arena/officials'
 import { Scoreboard } from './arena/scoreboard'
 import type { SkaterBody } from './physics/skaterBody'
+import { speedTest, speedTestSkips } from './ui/speedTest'
 import { ReplayDirector, ReplayRecorder } from './render/replay'
 import { readPad } from './input/gamepad'
 
@@ -64,6 +65,7 @@ async function start() {
     loadPlayerModel(),
     loadArenaModels(),
   ])
+  if (speedTestSkips(status)) return
   const scene = new Scene()
 
   const params = new URLSearchParams(window.location.search)
@@ -310,6 +312,13 @@ async function start() {
     applyGraphics()
   })
   quality.choose(savedQuality())
+  // Fixed settings for this page only: nothing here is saved.
+  const speed = speedTest(status, step => {
+    Object.assign(graphics, readGraphics(null), { display: 'Detailed' }, step.set)
+    preferences.replays = false
+    gpuTimer.milliseconds = 0
+    quality.choose(step.level)
+  })
   document.addEventListener('click', e => {
     if (e.target instanceof Element && e.target.closest('[data-action=graphics]'))
       openGraphics({ status, changed: applyGraphics, quality: level => quality.choose(level) })
@@ -611,6 +620,10 @@ async function start() {
     world.prepare(body,kind,x,z,charge,setup.assist.checked,kind==='slap'?charge*FULL_CHARGE_SECONDS:0)
   }
 
+  // whether player one last used the controller, for aiming and hints
+  let padInUse = false
+  for (const type of ['mousemove', 'keydown', 'pointerdown']) window.addEventListener(type, () => { padInUse = false })
+
   const updateP1 = (dt: number) => {
     if (mode === 'demo') return
     classic.hasPuck = world.possession.owner === controlled || !!(world.passTarget && teamSkaters[0].includes(world.passTarget))
@@ -621,25 +634,30 @@ async function start() {
     if (match.shootout && match.phase==='play') {
       if (match.shootout.team!==0) {
         active.consumeCharge()
+        pad.cancelShot()
         return
       }
       swapControlled(teamSkaters[0][0]!)
     } else if (session.drill) {
       const owner = world.possession.owner
       if (owner && teamSkaters[0].includes(owner)) swapControlled(owner)
-    } else swapControlled(switcher.update(world, dt, !!(active.intent.moveX || active.intent.moveZ)))
+    } else swapControlled(switcher.update(world, dt, !!(active.intent.moveX || active.intent.moveZ || (mode !== '2p' && (pad.intent.moveX || pad.intent.moveZ)))))
     if (!match.shootout && !session.drill && scheme === 'classic' && classic.switchRequested) {
       swapControlled(switcher.requestSwitch(world))
     }
 
     const i = active.intent
-    if (session.drill) {
+    // with one player the controller works beside keyboard and mouse
+    if (mode !== '2p') {
       pad.viewYaw = p1ViewYaw()
       pad.update(dt, controlled, world.possession.owner === controlled ? world.puck.pos : undefined)
       if (pad.deviceChanged) padQueue.clear()
       if (match.phase !== 'play') pad.cancelShot()
       if (pad.connected) {
         const stick = pad.intent
+        if (stick.moveX || stick.moveZ || stick.shootHeld || stick.passPressed || stick.trackPuck) padInUse = true
+        if (pad.switchRequested && !match.shootout && !session.drill && world.possession.owner !== controlled) swapControlled(switcher.requestSwitch(world))
+        if (stick.passPressed && match.phase === 'faceoff') match.attemptDraw(0, stick.moveZ)
         i.trackPuck ||= stick.trackPuck
         i.pokePressed ||= stick.pokePressed
         i.checkPressed ||= stick.checkPressed
@@ -651,10 +669,12 @@ async function start() {
         }
         if (pad.released) {
           const charge = pad.consumeCharge()
+          const style = i.shotStyle
           i.shotStyle = stick.shotStyle
           releaseInput(controlled,0,stick.aimX,stick.aimZ,charge,padQueue)
+          i.shotStyle = style
         }
-        if (stick.passPressed) {
+        if (stick.passPressed && !match.shootout) {
           const mate = coneReceiver(controlled, eligibleMates(), stick.aimX, stick.aimZ)
           if (mate) world.passTo(controlled, mate, stick.passStyle)
           else world.pass(controlled, stick.aimX, stick.aimZ)
@@ -662,8 +682,9 @@ async function start() {
       }
     }
     i.facing = i.trackPuck ? Math.atan2(world.puck.pos.z - controlled.pos.z, world.puck.pos.x - controlled.pos.x) : undefined
-    i.stickAim = scheme === 'mouse' && i.trackPuck
-      ? Math.atan2(i.aimZ - controlled.pos.z, i.aimX - controlled.pos.x) : undefined
+    const aim = padInUse ? pad.intent : i
+    i.stickAim = (padInUse || scheme === 'mouse') && i.trackPuck
+      ? Math.atan2(aim.aimZ - controlled.pos.z, aim.aimX - controlled.pos.x) : undefined
     if (match.phase !== 'play') {
       active.consumeCharge()
       return
@@ -796,7 +817,7 @@ async function start() {
     targetRing.visible = !!world.passTarget
     if (world.passTarget) targetRing.position.set(world.passTarget.pos.x,0.021,world.passTarget.pos.z)
     const contest = match.shootout
-    sbPeriod.textContent = contest ? `SO ${contest.goals.join('–')} · ${TEAMS[contest.team].name}` : session.drill ? `#${session.layout+1} · T reset · N next` : match.delayedOffside !== null ? 'TAG UP' : match.phase === 'faceoff' && mode !== 'demo' ? 'DRAW · F' :
+    sbPeriod.textContent = contest ? `SO ${contest.goals.join('–')} · ${TEAMS[contest.team].name}` : session.drill ? `#${session.layout+1} · T reset · N next` : match.delayedOffside !== null ? 'TAG UP' : match.phase === 'faceoff' && mode !== 'demo' ? padInUse ? 'DRAW · LB' : 'DRAW · F' :
       match.isOvertime() ? 'OT' : `P${match.period}`
     scoreboard.update({
       names: [TEAMS[0].name, TEAMS[1].name], colors: [TEAMS[0].colors.jersey, TEAMS[1].colors.jersey],
@@ -850,9 +871,10 @@ async function start() {
     sound.ambience(!document.querySelector('#menu.hidden'),
       !paused && match.phase==='play' && Math.abs(puckMesh.position.x)>19 && Math.abs(puckMesh.position.z)<6)
     controlRing.position.set(controlled.pos.x, 0.012, controlled.pos.z)
-    aimRing.visible = world.skaters.includes(controlled) && scheme === 'mouse' && mode !== 'demo'
-    aimRing.position.set(input.intent.aimX, 0.01, input.intent.aimZ)
-    chargeFill.style.width = `${Math.round(activeInput().shootCharge * 100)}%`
+    aimRing.visible = world.skaters.includes(controlled) && (padInUse || scheme === 'mouse') && mode !== 'demo'
+    const aimed = padInUse ? pad.intent : input.intent
+    aimRing.position.set(aimed.aimX, 0.01, aimed.aimZ)
+    chargeFill.style.width = `${Math.round(Math.max(activeInput().shootCharge, mode === '2p' ? 0 : pad.shootCharge) * 100)}%`
 
     follow.reduced = preferences.reduced
     if (orbit) orbit.controls.update()
@@ -894,6 +916,7 @@ async function start() {
     iceEffects.render(renderer)
     post.render()
     gpuTimer.collect()
+    speed?.frame(elapsed, gpuTimer.milliseconds, renderer.info.render.drawCalls, `${renderer.domElement.width}×${renderer.domElement.height}`)
 
     trace?.record(elapsed*1000,cpuMs,renderer.info.render.drawCalls,engine.droppedSeconds)
     frames++

@@ -125,7 +125,7 @@ function controlsSections(): string {
         ${row(`RT ${OR} A`, 'Shoot — hold to charge, release to fire')}
         ${row(`LB ${OR} X`, 'Pass')}
         ${row(`L3 ${OR} LT`, 'Sprint')}
-        ${row('', '<small>Player 2 in 2-player mode. Any standard controller — plug in and press a button.</small>')}
+        ${row('', '<small>Your player in one-player modes, player 2 in 2-player mode. Any standard controller — plug in and press a button.</small>')}
       </div>
     </div>`
 
@@ -188,7 +188,7 @@ export class Menu {
         <div class="ctl-tabs" data-group="ctl-tab">
           <button data-v="mouse" class="sel">Mouse aim</button>
           <button data-v="classic">Classic (NHL 09)</button>
-          <button data-v="pad">Gamepad (P2)</button>
+          <button data-v="pad">Gamepad</button>
         </div>
         ${controlsSections()}
         <div class="menu-start">

@@ -9,6 +9,7 @@ A 3D ice hockey game that runs in the browser. Three.js (WebGPU with WebGL2 fall
 - Glossy NHL-broadcast-style ice with real-time planar reflections, skate cuts that stay for the whole period and snow from hard stops
 - HDR arena lighting, ambient occlusion and colour grading
 - Full seating bowl whose fans stand up for their own club, substitutes on the benches, penalty boxes, a referee and two linesmen, live scoreboard and LED ribbon
+- Built-in speed test (Graphics settings) that compares quality levels on WebGPU and WebGL2 and gives one text to copy
 - Graphics settings with a renderer choice (Auto, WebGPU, WebGL2), presets, single options and a GPU timer
 - Regulation international (IIHF) rink — 61×30 m, rulebook ice markings, regulation goals and sticks
 - Full arena: white dasher boards with sponsor panels, puck scuffs and yellow kickplate; thousands of instanced fans in home/away ends who jump to their feet on goals; real CC0 PBR surface textures (rubber floor, concrete bowl, jersey weave, wood sticks)
@@ -21,7 +22,7 @@ A 3D ice hockey game that runs in the browser. Three.js (WebGPU with WebGL2 fall
 - Both hands hold the stick, the blade follows the puck, and wrist, snap, slap and backhand shots each have their own motion; skating strides, hockey stops, falls, get-ups and butterfly saves
 - Team AI with real positional systems (attack triangle, d-zone box coverage, 1-2-2 forecheck, boards breakout) and three difficulties
 - Targeted passing — passes lead the receiver, who runs to meet the puck and gets a soft-hands catch assist; mouse/gamepad passes snap to the teammate you point at
-- 1 player, local 2 player (gamepad), or AI demo mode; two keyboard control schemes
+- 1 player, local 2 player (gamepad), or AI demo mode; two keyboard control schemes and gamepad
 - Synthesized audio: goal horn, whistle, board hits, crowd
 - In-menu **Controls Guide** with keyboard schematics and a gamepad diagram
 - **Esc options menu** during play: three camera views (Broadcast, Close, Vertical NHL-style up-ice), difficulty and control scheme — all adjustable live
@@ -57,7 +58,7 @@ Two schemes, selectable in the menu (the **CONTROLS GUIDE** button in the main m
 
 Both schemes: **F9** pull goalie (F10 for P2 in 2-player), **Esc** options menu (pause, camera view, difficulty, controls). The camera choice is remembered between sessions. Under the Vertical camera, movement keys are screen-relative (up = up-ice).
 
-Player 2 (gamepad): left stick skate, right stick aim, RT/A shoot, LB/X pass, L3/LT sprint, B poke, B with D-pad left/right deke, R3 check, RB track puck, Y switch.
+Gamepad (player 1 in one-player modes, beside keyboard and mouse; player 2 in 2-player): left stick skate, right stick aim, RT/A shoot, LB/X pass, L3/LT sprint, B poke, B with D-pad left/right deke, R3 check, RB track puck, Y switch.
 
 ## Development
 

@@ -115,6 +115,12 @@
       }
       #replay-tag b { color:#fff; font-size:18px; letter-spacing:2px }
       #replay-tag[hidden] { display:none }
+      #speed-tag {
+        position:fixed; left:50%; bottom:24px; transform:translateX(-50%); z-index:15;
+        padding:8px 14px; border-radius:6px; background:#07162bef; color:#fff; font-size:14px; text-align:center;
+      }
+      .speed-card { width:min(760px, 94vw) }
+      .speed-card textarea { width:100%; box-sizing:border-box; resize:vertical; font:13px/1.5 monospace; background:#0b1a2c; color:#e6f0fa; border:1px solid #2b4664; border-radius:6px; padding:10px }
       #sb-live.power { color:#ffc456 }
       #sb-period { white-space:nowrap }
       @media(max-width:720px){ #hud-banner { font-size:40px; letter-spacing:3px } #hud-detail { top:calc(max(12%, 84px) + 52px); font-size:15px } }

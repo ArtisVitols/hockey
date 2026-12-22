@@ -187,6 +187,16 @@ New: tripping, interference and checking from behind with a delayed call, penalt
 
 Balance (`node tools/balance.mjs 18`, AI against AI, default length): 10.6 / 8.3 / 9.6 goals on Easy / Medium / Hard, before 8.7 / 12.6 / 20.8 over 9 matches. Causes were slap shots from 4-7 m that arrived before the goalie could react, and forwards who always hit the open corner. A first version reached 5.5 on Hard but its Medium goalie saved all ten mouse and all ten controller shots in the guarded drill, so it was rejected. The final drill result is mouse 4, classic 8, pad 4 of 10, each on one fixed set of positions. Hard beat Easy in 68 of 100 short matches (82 in the earlier record).
 
-Evidence: type check, 237 unit tests, build, 15 browser cases, production preview, A4 pause check. In the first full run the browser lost its graphics device in pausecam with three jobs in parallel. It passed in the final run with two jobs. Cause not established. Pictures are in qa/broadcast.
+Evidence: type check, 237 unit tests, build, 15 browser cases, production preview, A4 pause check. In the first full run the browser page crashed in pausecam with three jobs in parallel. It passed in the final run with two jobs. Cause not established (see the next entry). Pictures are in qa/broadcast.
 
 Open: replays, celebrations and penalties judged in motion by a person (M1, M2), scoring against people, hardware frame rate (T8).
+
+### 2026-12-22 Release preparation (branch release-checks)
+
+Phase 4 was pushed to main as 83cecc8 on the user's request. Pages run 51086332508 succeeded and the live bundle matches the local build (index-CfvUhaSd.js).
+
+New: a speed test in the graphics settings (five settings on WebGPU and WebGL2, one text to copy, player settings untouched); the controller works in every one-player mode; a play test checklist in qa/roadmap/play-checklist.md.
+
+Evidence: 241 unit tests, build, production preview, A4 pause check, 17 browser cases. In the last full run speedtest timed out beside the graphics case. After moving them apart in the suite it passed next to modes, exhibition and training. Only test files changed after the full run. The routine check measures Medium and Low; all five settings passed once in a longer run. The WebGPU half of the speed test has never run: the test browser has no WebGPU in that case.
+
+Pausecam crash: 27 repeats with three browsers at once gave one failure, in which the page ignored keys, and no page crash. Six plain page loads were clean. A software graphics driver stopping under load would explain both, but this was not observed. Failures now print graphics messages and any open dialog.

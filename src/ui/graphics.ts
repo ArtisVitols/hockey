@@ -1,6 +1,7 @@
 import { choices, graphics, resetGraphics, setGraphics, type Option } from '../render/graphics'
 import type { RendererStatus } from '../render/renderer'
 import { dismiss } from './navigation'
+import { startSpeedTest } from './speedTest'
 
 const LEVELS = ['Auto', 'Low', 'Medium', 'High']
 const LABELS: Record<Option, string> = {
@@ -49,6 +50,7 @@ export function openGraphics(panel: GraphicsPanel): void {
       ${field('Quality', 'quality', LEVELS, savedQuality())}
       ${(Object.keys(LABELS) as Option[]).slice(1).map(key => field(LABELS[key], key, choices[key], graphics[key])).join('')}
       <p class="menu-help">Preset follows the quality level.</p>
+      <p><button data-speed>SPEED TEST</button> Two minutes. A match in progress will be lost.</p>
       <div class="menu-row"><button data-reset>RESET</button><button data-cancel>DONE</button></div>`
     dialog.querySelector('.gpu-status')!.textContent = describe(panel.status)
     offerReload()
@@ -71,6 +73,7 @@ export function openGraphics(panel: GraphicsPanel): void {
   dialog.onclick = e => {
     if (!(e.target instanceof HTMLButtonElement)) return
     if (e.target.hasAttribute('data-reload')) return reload()
+    if (e.target.hasAttribute('data-speed')) return startSpeedTest()
     if (e.target.hasAttribute('data-reset')) {
       resetGraphics()
       localStorage.removeItem('hockey.Quality')
