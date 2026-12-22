@@ -8,12 +8,22 @@ try {
   const suite = ['event-audio','poses','audio', 'navigation', 'menu-paths', 'modes', 'exhibition', 'training', 'drive', 'classic-drive', 'pausecam', 'passrate', 'soak']
   const selected=process.argv.slice(2)
   for(const name of selected) if(!suite.includes(name)) throw Error('Unknown smoke script '+name)
-  for (const script of selected.length ? selected : suite) {
-    const child = spawn(process.execPath, [`tools/${script}.mjs`, ...(script === 'soak' ? ['5'] : [])], {
-      stdio: 'inherit', timeout: 240000,
-    })
-    const [code, signal] = await once(child, 'close')
-    console.log(script, code, signal)
-    if (code !== 0) process.exitCode = 1
+  // JOBS=n runs scripts side by side. Each one drives its own browser with a
+  // manual simulation clock, so results do not depend on machine load.
+  const queue = selected.length ? [...selected] : [...suite]
+  const worker = async () => {
+    for (let script; (script = queue.shift());) {
+      const start = Date.now()
+      const child = spawn(process.execPath, [`tools/${script}.mjs`, ...(script === 'soak' ? ['5'] : [])], {
+        stdio: ['ignore', 'pipe', 'pipe'], timeout: 240000,
+      })
+      let output = ''
+      child.stdout.on('data', data => { output += data })
+      child.stderr.on('data', data => { output += data })
+      const [code, signal] = await once(child, 'close')
+      console.log(output.trimEnd() + `\n${script} ${code} ${signal} ${Math.round((Date.now() - start) / 1000)}s`)
+      if (code !== 0) process.exitCode = 1
+    }
   }
+  await Promise.all(Array.from({ length: Number(process.env.JOBS ?? 1) }, worker))
 } finally { await server.close() }

@@ -44,7 +44,7 @@ export interface Rig {
   hipsUnitScale: number
 }
 
-// Mixamo skeleton names (Xbot). GLTFLoader may strip the `:` from names,
+// Mixamo skeleton names, used by blender/build_players.py. GLTFLoader may strip the `:` from names,
 // so match with and without it.
 const MIXAMO: Record<RigBone, string> = {
   hips: 'Hips',

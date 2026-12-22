@@ -7,7 +7,8 @@ import {
   type AnimationClip,
   type Object3D,
 } from 'three'
-import type { ClipSet } from './hockeyClips'
+import type { ClipSet, ShotClip } from './hockeyClips'
+import { strokeLength, type StrokeKind } from './stickMotion'
 
 const CROSSFADE = 0.22
 
@@ -19,7 +20,8 @@ type LocoTier = 'idle' | 'glide' | 'skate' | 'sprint' | 'backskate' | 'shuffleLe
 export class AnimController {
   private mixer: AnimationMixer
   private loco: Record<LocoTier, AnimationAction>
-  private shot: AnimationAction
+  private shots: Record<ShotClip, AnimationAction>
+  private windup: AnimationAction
   private poke: AnimationAction
   private check: AnimationAction
   private fall: AnimationAction
@@ -28,6 +30,9 @@ export class AnimController {
   private butterfly: AnimationAction | null = null
   private tier: LocoTier = 'idle'
   private fallTimer = 0
+  private kneelTimer = 0
+  // stick motion of the latest action, read by the stick solver
+  stroke: { kind: StrokeKind, time: number } | null = null
   private stopCooldown = 0
 
   constructor(root: Object3D, clips: ClipSet) {
@@ -50,7 +55,13 @@ export class AnimController {
       crossRight: loop(clips.crossRight),
       pivot: loop(clips.pivot),
     }
-    this.shot = once(clips.shot)
+    this.shots = {
+      wrist: once(clips.shots.wrist),
+      snap: once(clips.shots.snap),
+      slap: once(clips.shots.slap),
+      backhand: once(clips.shots.backhand),
+    }
+    this.windup = loop(clips.windup)
     this.poke = once(clips.poke)
     this.check = once(clips.check)
     this.fall = once(clips.fall)
@@ -67,13 +78,25 @@ export class AnimController {
   reset() {
     this.mixer.stopAllAction()
     this.tier = 'idle'
-    this.stopCooldown = this.fallTimer = 0
+    this.stopCooldown = this.fallTimer = this.kneelTimer = 0
+    this.stroke = null
     this.loco.idle.reset().play()
+  }
+
+  get down() { return this.fallTimer > 0 }
+  get kneeling() { return this.kneelTimer > 0 }
+
+  // Hold the slap shot back-swing in proportion to the charge.
+  setWindup(amount: number) {
+    if (amount > 0.01) this.windup.play().setEffectiveWeight(amount * 3)
+    else if (this.windup.isRunning()) this.windup.stop()
   }
 
   update(dt: number, speed: number, braking = false,
     motion?: SkaterBody['motion'], lateral = 0): void {
     this.stopCooldown = Math.max(0, this.stopCooldown - dt)
+    this.kneelTimer = Math.max(0, this.kneelTimer - dt)
+    if (this.stroke && (this.stroke.time += dt) >= strokeLength(this.stroke.kind)) this.stroke = null
     if (braking && this.stopCooldown <= 0 && this.fallTimer <= 0) {
       this.stopCooldown = 0.9
       this.stop.reset().fadeIn(0.06).play()
@@ -113,24 +136,30 @@ export class AnimController {
     this.mixer.update(dt)
   }
 
+  // Clips start at contact: the wind-up belongs to the charge.
   playShot(kind:ShotKind|'pass'): void {
-    // At release start at the strike pose rather than repeating the wind-up.
-    const action=this.shot.reset()
-    action.timeScale={pass:1.55,slap:0.85,snap:1.7,wrist:1.2,oneTimer:1.4,backhand:-1.15}[kind]
-    action.time=action.getClip().duration*0.43
-    action.play().fadeOut(0.31/Math.abs(action.timeScale))
+    for (const shot of Object.values(this.shots)) shot.stop()
+    const clip: ShotClip = kind === 'pass' ? 'wrist' : kind === 'oneTimer' ? 'slap' : kind
+    const action = this.shots[clip].reset()
+    action.timeScale = kind === 'pass' ? 1.4 : kind === 'oneTimer' ? 1.25 : 1
+    action.setEffectiveWeight(kind === 'pass' ? 1.2 : 3)
+    action.play().fadeOut(action.getClip().duration / action.timeScale)
+    this.stroke = { kind, time: 0 }
   }
 
   receive() {
+    this.stroke = { kind: 'receive', time: 0 }
     this.poke.reset().setEffectiveTimeScale(1.7).setEffectiveWeight(0.35).play().fadeOut(0.18)
   }
 
   playPoke(): void {
+    this.stroke = { kind: 'poke', time: 0 }
     this.poke.reset().setEffectiveTimeScale(1).setEffectiveWeight(1).fadeIn(0.05).play()
     this.poke.fadeOut(0.35)
   }
 
   playCheck(): void {
+    this.stroke = { kind: 'check', time: 0 }
     this.check.reset().fadeIn(0.05).play()
     this.check.fadeOut(0.4)
   }
@@ -138,13 +167,15 @@ export class AnimController {
   // full knockdown: fall now, get up automatically (~1.5 s total)
   playStumble(): void {
     this.fallTimer = 0.65
-    this.fall.reset().fadeIn(0.06).play()
+    this.stroke = null
+    this.fall.reset().setEffectiveWeight(6).fadeIn(0.06).play()
     this.loco[this.tier].fadeOut(0.15)
   }
 
   playButterfly(): void {
     if (!this.butterfly) return
-    this.butterfly.reset().fadeIn(0.08).play()
-    this.butterfly.fadeOut(1.1)
+    this.kneelTimer = 0.9
+    // outweighs the stance underneath until the recovery begins
+    this.butterfly.reset().setEffectiveWeight(8).play().fadeOut(1.1)
   }
 }

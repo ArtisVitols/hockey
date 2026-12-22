@@ -14,8 +14,10 @@ import { RINK } from '../config'
 
 // Broadcast-style rig: procedural arena environment map for IBL (light banks
 // reflect in the ice), one shadow-casting key light, emissive fixture meshes.
-export function setupLighting(scene: Scene): DirectionalLight {
-  const env = makeArenaEnvironment()
+// `envWidth` sets the size of the reflected environment. Filtering the full map
+// takes seconds on a software renderer, so functional tests pass a small one.
+export function setupLighting(scene: Scene, envWidth = 2048): DirectionalLight {
+  const env = makeArenaEnvironment(envWidth)
   scene.environment = env
   scene.environmentIntensity = 0.85
   scene.background = env
@@ -35,7 +37,8 @@ export function setupLighting(scene: Scene): DirectionalLight {
   key.shadow.bias = -0.0004
   scene.add(key)
 
-  scene.add(new HemisphereLight(0xdfe8f5, 0x2a3038, 0.4))
+  // bright ground colour: white ice bounces light onto faces, jerseys and pads
+  scene.add(new HemisphereLight(0xdfe8f5, 0xb9c6d2, 0.75))
 
   scene.add(buildLightFixtures())
   return key
@@ -97,7 +100,7 @@ function buildLightFixtures(): Group {
 
 // Procedural equirect arena: dark dome, ring of bright light banks high up,
 // faint stands glow near the horizon.
-function makeArenaEnvironment(): CanvasTexture {
+function makeArenaEnvironment(width: number): CanvasTexture {
   const w = 2048
   const h = 1024
   const canvas = document.createElement('canvas')
@@ -149,7 +152,14 @@ function makeArenaEnvironment(): CanvasTexture {
     ctx.fillRect(x, y, 2, 2)
   }
 
-  const tex = new CanvasTexture(canvas)
+  let image = canvas
+  if (width < w) {
+    image = document.createElement('canvas')
+    image.width = width
+    image.height = width / 2
+    image.getContext('2d')!.drawImage(canvas, 0, 0, width, width / 2)
+  }
+  const tex = new CanvasTexture(image)
   tex.mapping = EquirectangularReflectionMapping
   tex.colorSpace = SRGBColorSpace
   return tex

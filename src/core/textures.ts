@@ -10,10 +10,11 @@ const cache = new Map<string, Texture>()
 export interface TexOptions {
   srgb?: boolean // color maps; data maps (normal/roughness) stay linear
   repeat?: [number, number]
+  flipY?: boolean // false for maps laid out for glTF UVs
 }
 
 export function surfaceTexture(name: string, opts: TexOptions = {}): Texture {
-  const key = `${name}|${opts.srgb ? 1 : 0}|${opts.repeat?.join(',') ?? ''}`
+  const key = `${name}|${opts.srgb ? 1 : 0}|${opts.repeat?.join(',') ?? ''}|${opts.flipY ?? true}`
   const hit = cache.get(key)
   if (hit) return hit
   const tex = loader.load(`assets/textures/${name}.jpg`, undefined, undefined, (err) =>
@@ -21,6 +22,7 @@ export function surfaceTexture(name: string, opts: TexOptions = {}): Texture {
   )
   tex.wrapS = tex.wrapT = RepeatWrapping
   if (opts.repeat) tex.repeat.set(opts.repeat[0], opts.repeat[1])
+  if (opts.flipY === false) tex.flipY = false
   if (opts.srgb) tex.colorSpace = SRGBColorSpace
   tex.anisotropy = 8
   cache.set(key, tex)

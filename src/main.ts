@@ -72,7 +72,7 @@ async function start() {
   const orbit = useOrbit ? createOrbitCamera(renderer.domElement) : null
   const camera = orbit ? orbit.camera : follow.camera
 
-  const keyLight = setupLighting(scene)
+  const keyLight = setupLighting(scene, manualClock ? 256 : 2048)
   const rink = buildRink()
   scene.add(rink.group)
   const nets=buildNets()
@@ -312,25 +312,8 @@ async function start() {
     for (const team of [0,1] as const) {
       const club = clubs[(team ? setup.away : setup.home).selectedIndex]!
       const def = TEAMS[team]
-      const materials = new Set<MeshStandardMaterial>()
-      for (const body of visuals.keys()) {
-        if (world.teamOf.get(body) !== team) continue
-        visuals.get(body)!.paint?.(club.name,club)
-        visuals.get(body)!.group.traverse(node => {
-          if (!(node instanceof Mesh)) return
-          for (const mat of Array.isArray(node.material)?node.material:[node.material]) {
-            if (mat instanceof MeshStandardMaterial) materials.add(mat)
-          }
-        })
-      }
-      for (const mat of materials) {
-        for (const key of ['jersey','pants','accent'] as const) {
-          if (mat.color.getHex() === def.colors[key]) {
-            mat.color.setHex(club[key])
-            if (key === 'jersey' && mat.emissive.getHex() !== 0) mat.emissive.copy(mat.color)
-            break
-          }
-        }
+      for (const [body, visual] of visuals) {
+        if (world.teamOf.get(body) === team) visual.setClub(club.name, club)
       }
       def.name = club.name
       Object.assign(def.colors, {jersey:club.jersey,pants:club.pants,accent:club.accent})
@@ -607,6 +590,7 @@ async function start() {
     session.step(dt, mode === 'demo' ? null : controlled, mode === '2p' ? controlled2 : null)
   }
 
+  const puckShown = new Vector3()
   let frames = 0
   let fpsTime = 0
   let lastTime = performance.now()
@@ -712,10 +696,16 @@ async function start() {
     }
     updateScoreboard()
 
+    // sticks aim at the interpolated puck that is actually drawn
+    puckShown.copy(world.puck.prevPos).lerp(world.puck.pos, alpha)
     for (const [body, visual] of visuals) {
       visual.group.visible = world.skaters.includes(body)
       if (!visual.group.visible) continue
-      visual.sync(body, alpha, dt, world.puck.pos)
+      visual.charge = world.possession.owner !== body ? 0 :
+        body === controlled && mode !== 'demo' ? Math.max(activeInput().shootCharge, pad.shootCharge) :
+        body === controlled2 && mode === '2p' ? pad.shootCharge : 0
+      visual.setDistance(visual.group.position.distanceTo(camera.position))
+      visual.sync(body, alpha, dt, puckShown, world.possession.owner === body)
     }
     const tmp = puckMesh.position
     tmp.copy(world.puck.prevPos).lerp(world.puck.pos, alpha)
@@ -786,7 +776,7 @@ async function start() {
   ;(window as unknown as { __game: GameTestApi }).__game = {
     trace:()=>trace ? {backend,tier,...trace.drain()} : null,
     resources:()=>({textures:renderer.info.memory.textures,geometries:renderer.info.memory.geometries,actors:world.skaters.length}),
-    actors:()=>world.skaters.map(b=>({sweater:!!visuals.get(b)?.paint,visible:!!visuals.get(b)?.group.visible})),
+    actors:()=>world.skaters.map(b=>({sweater:!!visuals.get(b)?.dressed,visible:!!visuals.get(b)?.group.visible})),
     project: (x,z) => {
       const p = new Vector3(x,0,z).project(camera)
       return { x: (1+p.x)*innerWidth/2, z: (1-p.y)*innerHeight/2 }

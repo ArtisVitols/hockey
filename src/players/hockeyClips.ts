@@ -12,7 +12,9 @@ import type { Rig, RigBone } from './rigMap'
 // Character-space authoring convention (the wrapper faces +X):
 //   +X forward · +Y up · rotation about Z swings limbs forward/back
 //   (positive = forward for hanging limbs, backward-lean for the spine),
-//   rotation about X splays limbs sideways, rotation about Y twists.
+//   rotation about X splays limbs sideways (hanging limbs: positive moves
+//   toward the left, so + spreads left limbs and - spreads right limbs;
+//   the spine tilts the other way), rotation about Y twists (+ is left).
 // Deltas are converted into each bone's local space through the captured
 // rest pose, so the same clips drive both the Mixamo and procedural rigs.
 
@@ -69,6 +71,8 @@ class ClipBuilder {
   }
 }
 
+export type ShotClip = 'wrist' | 'snap' | 'slap' | 'backhand'
+
 export interface ClipSet {
   idle: AnimationClip
   glide: AnimationClip
@@ -80,7 +84,8 @@ export interface ClipSet {
   crossLeft: AnimationClip
   crossRight: AnimationClip
   pivot: AnimationClip
-  shot: AnimationClip
+  shots: Record<ShotClip, AnimationClip>
+  windup: AnimationClip
   poke: AnimationClip
   check: AnimationClip
   fall: AnimationClip
@@ -95,8 +100,8 @@ interface Posture {
   knee: number
   crouch: number
 }
-const SKATE_POSTURE: Posture = { lean: -0.38, knee: 0.62, crouch: -0.14 }
-const IDLE_POSTURE: Posture = { lean: -0.16, knee: 0.28, crouch: -0.06 }
+const SKATE_POSTURE: Posture = { lean: -0.62, knee: 0.68, crouch: -0.14 }
+const IDLE_POSTURE: Posture = { lean: -0.54, knee: 0.5, crouch: -0.08 }
 
 function makeStride(rig: Rig, name: string, T: number, drive: number, bob: number): AnimationClip {
   const P = SKATE_POSTURE
@@ -109,7 +114,7 @@ function makeStride(rig: Rig, name: string, T: number, drive: number, bob: numbe
   // legs: alternating diagonal drive; knee (leg) flexes on recovery
   b.rot('upLegL', [
     [0, 0, 0, P.knee + legFwd],
-    [half, -splay, 0, legBack + P.knee * 0.4],
+    [half, splay, 0, legBack + P.knee * 0.4],
     [T, 0, 0, P.knee + legFwd],
   ])
   b.rot('legL', [
@@ -123,9 +128,9 @@ function makeStride(rig: Rig, name: string, T: number, drive: number, bob: numbe
     [T, 0, 0, P.knee * 0.9],
   ])
   b.rot('upLegR', [
-    [0, splay, 0, legBack + P.knee * 0.4],
+    [0, -splay, 0, legBack + P.knee * 0.4],
     [half, 0, 0, P.knee + legFwd],
-    [T, splay, 0, legBack + P.knee * 0.4],
+    [T, -splay, 0, legBack + P.knee * 0.4],
   ])
   b.rot('legR', [
     [0, 0, 0, -P.knee * 0.5],
@@ -194,15 +199,15 @@ function footwork(rig: Rig, style: 'back'|'shuffle'|'cross'|'pivot', side: numbe
   for (const leg of ['L','R'] as const) {
     const sign = leg === 'L' ? -1 : 1
     const lead = sign === side
-    const spread = back ? sign*0.28 : side*(lead ? 0.36 : cross ? 0.18 : -0.10)
+    const spread = back ? -sign*0.28 : -side*(lead ? 0.36 : cross ? 0.18 : -0.10)
     const lift = cross && !lead ? 0.39 : back ? 0.22 : 0.11
-    const toe = pivot ? sign*0.55 : back ? -sign*0.24 : twist
+    const toe = pivot ? -sign*0.55 : back ? -sign*0.24 : twist
     const phase = lead ? 0 : T/2
     const cycle = (a:EKey,b:EKey): EKey[] => {
       const first=phase===0?a:b, second=phase===0?b:a
       return [first,[T/2,second[1],second[2],second[3]],[T,first[1],first[2],first[3]]]
     }
-    b.rot('upLeg'+leg as RigBone,cycle([0,spread,toe,0.42],[0,sign*0.04,0,0.56+lift]))
+    b.rot('upLeg'+leg as RigBone,cycle([0,spread,toe,0.42],[0,-sign*0.06,0,0.56+lift]))
     b.rot('leg'+leg as RigBone,cycle([0,0,0,-0.83],[0,0,0,-1.02-lift]))
     b.rot('foot'+leg as RigBone,cycle([0,0,-toe*0.35,0.41],[0,0,0,0.46]))
     b.rot('arm'+leg as RigBone,[[0,sign*0.16,0,0.16]])
@@ -219,7 +224,7 @@ function makeGlide(rig: Rig): AnimationClip {
   const T = 2.4
   const b = new ClipBuilder(rig)
   for (const s of ['L', 'R'] as const) {
-    b.rot(`upLeg${s}`, [[0, 0, 0, P.knee * 0.85]])
+    b.rot(`upLeg${s}`, [[0, s === 'L' ? 0.09 : -0.09, 0, P.knee * 0.85]])
     b.rot(`leg${s}`, [[0, 0, 0, -P.knee * 1.5]])
     b.rot(`foot${s}`, [[0, 0, 0, P.knee * 0.75]])
     b.rot(`arm${s}`, [[0, s === 'L' ? 0.14 : -0.14, 0, 0.18]])
@@ -245,7 +250,7 @@ function makeIdle(rig: Rig): AnimationClip {
   const T = 3
   const b = new ClipBuilder(rig)
   for (const s of ['L', 'R'] as const) {
-    b.rot(`upLeg${s}`, [[0, s === 'L' ? -0.05 : 0.05, 0, P.knee]])
+    b.rot(`upLeg${s}`, [[0, s === 'L' ? 0.12 : -0.12, 0, P.knee]])
     b.rot(`leg${s}`, [[0, 0, 0, -P.knee * 1.8]])
     b.rot(`foot${s}`, [[0, 0, 0, P.knee * 0.85]])
     b.rot(`arm${s}`, [[0, s === 'L' ? 0.1 : -0.1, 0, 0.15]])
@@ -265,41 +270,57 @@ function makeIdle(rig: Rig): AnimationClip {
   return b.build('idle', T)
 }
 
-// one-shot: shot swing (used for wrist/slap/pass with different fade times)
-function makeShot(rig: Rig): AnimationClip {
-  const T = 0.55
+// Follow-through of each release for a right-handed shot. Rotation about Y is
+// positive to the player's left, so forehands unwind right to left and the
+// backhand mirrors them. Weight moves onto the front (left) skate. Arm keys
+// matter for the procedural rig, the full model solves its arms on the stick.
+const releases: Record<ShotClip, { T: number, twist: number, lean: number, drive: number, dip: number, kick: number }> = {
+  wrist: { T: 0.46, twist: 0.5, lean: -0.16, drive: 0.3, dip: -0.06, kick: 0.35 },
+  snap: { T: 0.32, twist: 0.26, lean: -0.1, drive: 0.18, dip: -0.04, kick: 0.15 },
+  slap: { T: 0.68, twist: 0.85, lean: -0.24, drive: 0.45, dip: -0.1, kick: 0.75 },
+  backhand: { T: 0.5, twist: -0.55, lean: -0.08, drive: 0.22, dip: -0.05, kick: 0.25 },
+}
+
+function makeShot(rig: Rig, kind: ShotClip): AnimationClip {
+  const { T, twist, lean, drive, dip, kick } = releases[kind]
   const b = new ClipBuilder(rig)
-  b.rot('spine2', [
-    [0, 0, 0, 0],
-    [T * 0.3, 0, 0.75, -0.1],
-    [T * 0.55, 0, -0.7, -0.05],
-    [T, 0, 0, 0],
-  ])
-  b.rot('spine', [
-    [0, 0, 0, 0],
-    [T * 0.3, 0, 0.3, 0],
-    [T * 0.55, 0, -0.35, 0],
-    [T, 0, 0, 0],
-  ])
-  b.rot('armR', [
-    [0, 0, 0, 0],
-    [T * 0.3, -0.25, 0, -0.9],
-    [T * 0.55, 0.1, 0, 0.9],
-    [T, 0, 0, 0],
-  ])
-  b.rot('armL', [
-    [0, 0, 0, 0],
-    [T * 0.3, 0.15, 0, 0.5],
-    [T * 0.55, -0.1, 0, -0.55],
-    [T, 0, 0, 0],
-  ])
-  b.rot('foreArmR', [
-    [0, 0, 0, 0.5],
-    [T * 0.3, 0, 0, 0.95],
-    [T * 0.55, 0, 0, 0.15],
-    [T, 0, 0, 0.5],
-  ])
-  return b.build('shot', T)
+  const hit = T * 0.3
+  b.rot('hips', [[0, 0, -twist * 0.15, 0], [hit, 0, twist * 0.35, 0], [T, 0, 0, 0]])
+  b.rot('spine', [[0, 0, -twist * 0.25, -0.24], [hit, 0, twist * 0.55, -0.24 + lean], [T, 0, 0, -0.19]])
+  b.rot('spine2', [[0, 0, -twist * 0.45, -0.16], [hit, 0, twist, -0.16 + lean * 0.5], [T, 0, 0, -0.13]])
+  b.rot('neck', [[0, 0, twist * 0.3, 0.32], [hit, 0, -twist * 0.7, 0.36], [T, 0, 0, 0.34]])
+  // front knee loads while the back leg trails off the ice
+  b.rot('upLegL', [[0, 0.1, 0, 0.6], [hit, 0.1, 0, 0.72 + drive], [T, 0, 0, 0.55]])
+  b.rot('legL', [[0, 0, 0, -0.95], [hit, 0, 0, -1.05 - drive], [T, 0, 0, -0.95]])
+  b.rot('footL', [[0, 0, 0, 0.45], [hit, 0, 0, 0.4], [T, 0, 0, 0.45]])
+  b.rot('upLegR', [[0, -0.14, 0, 0.45], [hit, -0.2, 0, 0.1 - kick], [T, -0.08, 0, 0.5]])
+  b.rot('legR', [[0, 0, 0, -0.95], [hit, 0, 0, -0.55 - kick * 0.8], [T, 0, 0, -0.9]])
+  b.rot('footR', [[0, 0, 0, 0.45], [hit, 0, 0, -0.1], [T, 0, 0, 0.45]])
+  b.rot('armR', [[0, -0.1, 0, -0.3], [hit, 0.1, 0, 0.9], [T, 0, 0, 0.1]])
+  b.rot('armL', [[0, 0.1, 0, 0.3], [hit, -0.1, 0, 0.2 + drive], [T, 0, 0, 0.1]])
+  b.rot('foreArmR', [[0, 0, 0, 0.7], [hit, 0, 0, 0.15], [T, 0, 0, 0.5]])
+  b.hipsY([[0, -0.14], [hit, -0.14 + dip], [T, -0.14]])
+  return b.build('shot-' + kind, T)
+}
+
+// Slap shot back-swing, blended in by charge: shoulders turned to the right,
+// weight on the back skate.
+function makeWindup(rig: Rig): AnimationClip {
+  const b = new ClipBuilder(rig)
+  b.rot('hips', [[0, 0, -0.3, 0]])
+  b.rot('spine', [[0, 0.06, -0.45, -0.22]])
+  b.rot('spine2', [[0, 0.06, -0.75, -0.12]])
+  b.rot('neck', [[0, 0, 0.8, 0.28]])
+  b.rot('upLegL', [[0, 0.2, 0, 0.62]])
+  b.rot('legL', [[0, 0, 0, -0.85]])
+  b.rot('footL', [[0, 0, 0, 0.3]])
+  b.rot('upLegR', [[0, -0.16, 0, 0.62]])
+  b.rot('legR', [[0, 0, 0, -1.2]])
+  b.rot('footR', [[0, 0, 0, 0.55]])
+  b.rot('armR', [[0, -0.6, 0, -0.9]])
+  b.rot('armL', [[0, 0.1, 0, 0.7]])
+  b.hipsY([[0, -0.17]])
+  return b.build('windup', 1)
 }
 
 function makePoke(rig: Rig): AnimationClip {
@@ -366,11 +387,11 @@ function makeFall(rig: Rig): AnimationClip {
   for (const s of ['L', 'R'] as const) {
     b.rot(`upLeg${s}`, [
       [0, 0, 0, 0.3],
-      [T, s === 'L' ? -0.25 : 0.25, 0, 1.15],
+      [T, s === 'L' ? 0.25 : -0.25, 0, s === 'L' ? 1.5 : 1.3],
     ])
     b.rot(`leg${s}`, [
       [0, 0, 0, -0.6],
-      [T, 0, 0, -0.5],
+      [T, 0, 0, s === 'L' ? -0.25 : -0.75],
     ])
     b.rot(`arm${s}`, [
       [0, 0, 0, 0],
@@ -434,12 +455,12 @@ function makeStop(rig: Rig): AnimationClip {
   ])
   b.rot('upLegL', [
     [0, 0, 0, 0.5],
-    [T * 0.35, -0.35, 0.4, 0.8],
+    [T * 0.35, 0.2, 0.4, 0.8],
     [T, 0, 0, 0.5],
   ])
   b.rot('upLegR', [
     [0, 0, 0, 0.5],
-    [T * 0.35, 0.15, 0.4, 0.65],
+    [T * 0.35, -0.3, 0.4, 0.65],
     [T, 0, 0, 0.5],
   ])
   for (const s of ['L', 'R'] as const) {
@@ -467,14 +488,18 @@ function makeButterfly(rig: Rig): AnimationClip {
   const T = 0.35
   const b = new ClipBuilder(rig)
   for (const s of ['L', 'R'] as const) {
-    const out = s === 'L' ? -1 : 1
+    const out = s === 'L' ? 1 : -1
     b.rot(`upLeg${s}`, [
-      [0, 0, 0, 0.5],
-      [T, out * 0.85, 0, 1.05],
+      [0, out * 0.3, 0, 0.6],
+      [T, out * 0.16, 0, 0.5],
     ])
     b.rot(`leg${s}`, [
-      [0, 0, 0, -1],
-      [T, out * 0.3, 0, -1.5],
+      [0, 0, 0, -0.95],
+      [T, out * 1.42, 0, -0.1],
+    ])
+    b.rot(`foot${s}`, [
+      [0, 0, 0, 0.3],
+      [T, 0, 0, 0],
     ])
     b.rot(`arm${s}`, [
       [0, 0, 0, 0.2],
@@ -504,7 +529,13 @@ export function buildSkaterClips(rig: Rig): ClipSet {
     crossLeft: footwork(rig,'cross',-1),
     crossRight: footwork(rig,'cross',1),
     pivot: footwork(rig,'pivot',1),
-    shot: makeShot(rig),
+    shots: {
+      wrist: makeShot(rig, 'wrist'),
+      snap: makeShot(rig, 'snap'),
+      slap: makeShot(rig, 'slap'),
+      backhand: makeShot(rig, 'backhand'),
+    },
+    windup: makeWindup(rig),
     poke: makePoke(rig),
     check: makeCheck(rig),
     fall: makeFall(rig),
@@ -516,10 +547,10 @@ export function buildSkaterClips(rig: Rig): ClipSet {
 export function buildGoalieClips(rig: Rig): ClipSet {
   const set = buildSkaterClips(rig)
   // goalies idle deeper and move in a compact stance
-  const P: Posture = { lean: -0.3, knee: 0.5, crouch: -0.18 }
+  const P: Posture = { lean: -0.42, knee: 0.62, crouch: -0.18 }
   const b = new ClipBuilder(rig)
   for (const s of ['L', 'R'] as const) {
-    b.rot(`upLeg${s}`, [[0, s === 'L' ? -0.18 : 0.18, 0, P.knee]])
+    b.rot(`upLeg${s}`, [[0, s === 'L' ? 0.3 : -0.3, 0, P.knee]])
     b.rot(`leg${s}`, [[0, 0, 0, -P.knee * 1.9]])
     b.rot(`foot${s}`, [[0, 0, 0, P.knee * 0.95]])
     b.rot(`arm${s}`, [[0, s === 'L' ? 0.35 : -0.35, 0, 0.35]])
