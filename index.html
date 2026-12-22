@@ -88,7 +88,7 @@
       }
       #hud-banner {
         position: fixed;
-        top: 12%;
+        top: max(12%, 84px);
         left: 0;
         right: 0;
         text-align: center;
@@ -102,6 +102,22 @@
         pointer-events: none;
         z-index: 15;
       }
+      #hud-detail {
+        position:fixed; top:calc(max(12%, 84px) + 78px); left:0; right:0; text-align:center;
+        font-size:20px; font-weight:700; letter-spacing:1px; color:#f4f8fc;
+        text-shadow:0 1px 6px #000c; pointer-events:none; z-index:15;
+      }
+      #hud-banner:not(.show) + #hud-detail { visibility:hidden }
+      #replay-tag {
+        position:fixed; left:24px; bottom:24px; z-index:15; pointer-events:none;
+        display:flex; align-items:center; gap:12px; padding:8px 14px; border-radius:6px;
+        background:#07162bef; color:#d5e6f4; font-size:14px;
+      }
+      #replay-tag b { color:#fff; font-size:18px; letter-spacing:2px }
+      #replay-tag[hidden] { display:none }
+      #sb-live.power { color:#ffc456 }
+      #sb-period { white-space:nowrap }
+      @media(max-width:720px){ #hud-banner { font-size:40px; letter-spacing:3px } #hud-detail { top:calc(max(12%, 84px) + 52px); font-size:15px } }
       #hud-banner.show {
         opacity: 1;
       }
@@ -379,6 +395,8 @@
       <span id="sb-live"></span>
     </div>
     <div id="hud-banner">GOAL!</div>
+    <div id="hud-detail"></div>
+    <div id="replay-tag" hidden><b>REPLAY</b><span>Press any key to skip</span></div>
     <div id="charge"><div id="charge-fill"></div></div>
     <div id="loading">BUILDING THE RINK…</div>
     <script type="module" src="/src/main.ts"></script>

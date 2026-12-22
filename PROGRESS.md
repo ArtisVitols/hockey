@@ -178,3 +178,15 @@ Evidence: type check, 221 unit tests, build, 14 browser cases, production previe
 Not included from the plan: extra glass supports, since the existing posts already stand at every panel joint. Substitutes of one club share a jersey number because they are one merged mesh.
 
 Open: hardware frame rate with the heavier stands (T8), officials and crowd reviewed in motion by a person (M2).
+
+### 2026-12-22 Penalties, replays, celebrations and scoring balance (branch gameplay-broadcast)
+
+Phase 3 was pushed to main as 45bb5f9 on the user's request. Pages run 51074022817 succeeded and the live bundle matches the local build (index-C9v_ig1Y.js).
+
+New: tripping, interference and checking from behind with a delayed call, penalty box, power play, penalty-kill formation and free icing while short-handed; scorer and assist credit; celebrations; two-camera slow-motion replays that leave the simulation untouched; a Goal replays switch.
+
+Balance (`node tools/balance.mjs 18`, AI against AI, default length): 10.6 / 8.3 / 9.6 goals on Easy / Medium / Hard, before 8.7 / 12.6 / 20.8 over 9 matches. Causes were slap shots from 4-7 m that arrived before the goalie could react, and forwards who always hit the open corner. A first version reached 5.5 on Hard but its Medium goalie saved all ten mouse and all ten controller shots in the guarded drill, so it was rejected. The final drill result is mouse 4, classic 8, pad 4 of 10, each on one fixed set of positions. Hard beat Easy in 68 of 100 short matches (82 in the earlier record).
+
+Evidence: type check, 237 unit tests, build, 15 browser cases, production preview, A4 pause check. In the first full run the browser lost its graphics device in pausecam with three jobs in parallel. It passed in the final run with two jobs. Cause not established. Pictures are in qa/broadcast.
+
+Open: replays, celebrations and penalties judged in motion by a person (M1, M2), scoring against people, hardware frame rate (T8).

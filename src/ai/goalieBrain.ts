@@ -3,6 +3,7 @@ import type { World } from '../physics/world'
 import type { SkaterBody } from '../physics/skaterBody'
 import { pickOpenMate } from './targeting'
 import { steerToward } from './steering'
+import { DIFFICULTIES, type KeeperSkill } from './skaterBrain'
 
 // Crease positioning: hold a point on the arc between the goal center and
 // the puck, square to the shot. Butterfly when a fast puck closes in.
@@ -10,6 +11,8 @@ export class GoalieBrain {
   saveTriggered = false
   // false = pulled: skate to the bench and stay there (empty net)
   enabled = true
+  skill: KeeperSkill = DIFFICULTIES.medium!.keeper
+  private windup = 0
   private butterflyLatch = 0
   private holdTimer = 0
   private observed = 0
@@ -38,7 +41,7 @@ export class GoalieBrain {
   reset() {
     this.enabled = true
     this.saveTriggered = false
-    this.butterflyLatch = this.holdTimer = this.observed = this.latency = 0
+    this.butterflyLatch = this.holdTimer = this.observed = this.latency = this.windup = 0
   }
 
   update(dt: number, playing: boolean): void {
@@ -111,9 +114,12 @@ export class GoalieBrain {
     const flight = (tx - puck.pos.x) / puck.vel.x
     const incoming = !this.world.possession.owner && puck.vel.x * d > 4 && flight > 0
     if (incoming) {
-      if (!this.observed) this.latency = this.screened() ? 0.32 : 0.2
+      if (!this.observed) this.latency = this.skill.latency + (this.screened() ? 0.12 : 0) - this.windup * this.skill.read
       this.observed += dt
-    } else this.observed = 0
+    } else {
+      this.observed = 0
+      this.windup = this.world.windupAgainst(this.world.teamOf.get(this.goalie)!)
+    }
     const reacting = incoming && this.observed >= this.latency
     if (incoming && Math.abs(puck.vel.x) > 12 && !reacting) {
       // Hold the pre-release tracking line until the shot has been read.
@@ -126,8 +132,9 @@ export class GoalieBrain {
       if (Math.abs(intercept) < 1.5) tz = Math.max(-0.88, Math.min(0.88, intercept))
     }
     // A lateral shuffle can stop at the target without first turning up ice.
-    intent.moveX = (tx - this.goalie.pos.x) * 1.6
-    intent.moveZ = (tz - this.goalie.pos.z) * 1.6
+    const gain = incoming ? 1.6 : this.skill.tracking
+    intent.moveX = (tx - this.goalie.pos.x) * gain
+    intent.moveZ = (tz - this.goalie.pos.z) * gain
     intent.sprint = false
 
 

@@ -55,12 +55,12 @@ function overlayKeys(event:KeyboardEvent) {
 export function settings() {
   document.addEventListener('keydown',overlayKeys)
   const panel=document.querySelector('#menu details')!
-  for(const key of ['deadzone','sensitivity','contrast','reduced'] as const) {
+  for(const key of ['deadzone','sensitivity','contrast','reduced','replays'] as const) {
     const label=document.createElement('label')
-    label.textContent={deadzone:'Stick dead zone',sensitivity:'Stick sensitivity',contrast:'High contrast puck',reduced:'Reduced motion'}[key]
+    label.textContent={deadzone:'Stick dead zone',sensitivity:'Stick sensitivity',contrast:'High contrast puck',reduced:'Reduced motion',replays:'Goal replays'}[key]
     const input=document.createElement('input')
     input.id=key
-    if(key==='contrast'||key==='reduced'){
+    if(key==='contrast'||key==='reduced'||key==='replays'){
       input.type='checkbox'
       input.checked=preferences[key]
       input.onchange=()=>{

@@ -20,6 +20,7 @@ export const preferences={
   deadzone:numeric('hockey.deadzone',0.18,0.05,0.45),
   sensitivity:numeric('hockey.sensitivity',1,0.5,2),
   contrast:globalThis.localStorage?.getItem('hockey.contrast')==='true',
+  replays:globalThis.localStorage?.getItem('hockey.replays')!=='false',
   reduced:globalThis.localStorage?.getItem('hockey.reduced')==='true',
 }
 try {

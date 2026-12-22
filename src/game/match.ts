@@ -1,8 +1,8 @@
 import { Shootout } from './shootout'
 import { MatchLedger } from './ledger'
-import type { World } from '../physics/world'
+import type { Foul, World } from '../physics/world'
 import type { SkaterBody } from '../physics/skaterBody'
-import { TEAMS } from './teams'
+import { lineRoles, TEAMS, type LineRole } from './teams'
 import { Rules, type Stoppage } from './rules'
 import { CENTER_DOT, placeTeam, endZoneDot, zSideOf, type Dot } from './faceoff'
 import { PUCK } from '../config'
@@ -18,9 +18,25 @@ export type Phase =
   | 'game_over'
 
 export interface MatchEvent {
-  type: 'goal' | 'offside' | 'icing' | 'net' | 'cover' | 'period_end' | 'period_start' | 'game_over' | 'puck_drop'
+  type: 'delayed_penalty' | 'penalty' | 'penalty_over' | 'goal' | 'offside' | 'icing' | 'net' | 'cover' | 'period_end' | 'period_start' | 'game_over' | 'puck_drop'
   scoringTeam?: 0 | 1
+  scorer?: SkaterBody
+  assist?: SkaterBody
+  powerPlay?: boolean
+  penalty?: Penalty
 }
+
+export interface Penalty {
+  team: 0 | 1
+  body: SkaterBody
+  foul: Foul
+  remaining: number
+}
+
+// A minor lasts a sixth of the period, 30 s in a default match.
+const MINOR = 1 / 6
+// a delayed penalty is called at the latest after this many seconds
+const DELAY = 8
 
 export interface MatchOptions {
   periodSeconds: number
@@ -30,7 +46,15 @@ export interface MatchOptions {
 // periods with side swaps, sudden-death OT if tied.
 export class Match {
   shootout: Shootout | null = null
-  onLineChange?: (stage: 'regular' | 'swap' | 'overtime' | 'attempt') => void
+  // 'penalty': someone enters or leaves the penalty box
+  onLineChange?: (stage: 'regular' | 'swap' | 'overtime' | 'attempt' | 'penalty') => void
+  // jobs of the skaters in `teamSkaters`, maintained with the lines
+  readonly roles: [LineRole[], LineRole[]] = [lineRoles(5), lineRoles(5)]
+  readonly penalties: Penalty[] = []
+  // signalled, called once the offending team controls the puck
+  delayed: Penalty | null = null
+  private delayedFor = 0
+  scorer: SkaterBody | null = null
   arcade = false
   phase: Phase = 'faceoff_setup'
   period = 1
@@ -82,15 +106,78 @@ export class Match {
       }
       this.score[scoring]++
       this.ledger.goal(scoring, this.period, world.lastControlTeam)
+      const powerPlay = this.advantage() === scoring
+      if (powerPlay) {
+        this.ledger.record('Power play goals', scoring)
+        // a goal against ends the oldest minor, seen at the next faceoff
+        this.penalties.splice(this.penalties.findIndex(p => p.team !== scoring), 1)
+      }
+      this.delayed = null // the goal stands in for a signalled penalty
+      const credit = this.credit(scoring)
+      this.scorer = credit.scorer ?? null
       this.phase = 'goal'
-      this.timer = 2.4
-      this.onEvent?.({ type: 'goal', scoringTeam: scoring as 0 | 1 })
+      this.timer = 3
+      this.onEvent?.({ type: 'goal', scoringTeam: scoring, powerPlay, ...credit })
     }
     this.enterFaceoffSetup(CENTER_DOT)
   }
 
+  // Scorer, and the teammate who had the puck just before.
+  private credit(team: 0 | 1) {
+    const { touches, teamOf } = this.world
+    let last = touches.length - 1
+    while (last >= 0 && teamOf.get(touches[last]!) !== team) last--
+    const before = touches[last - 1]
+    return { scorer: touches[last], assist: last > 0 && last === touches.length - 1 && teamOf.get(before!) === team ? before : undefined }
+  }
+
+  // team with more skaters because of penalties
+  advantage(): 0 | 1 | null {
+    const [a, b] = [0, 1].map(t => this.penalties.filter(p => p.team === t).length) as [number, number]
+    return a === b ? null : a > b ? 1 : 0
+  }
+
+  // The referee saw a foul. Overtime, shootouts and Arcade rules play on.
+  foul(foul: Foul, body: SkaterBody): void {
+    if (this.phase !== 'play' || this.shootout || this.arcade || this.isOvertime() || this.delayed) return
+    const team = this.world.teamOf.get(body)
+    // never fewer than three skaters
+    if (team === undefined || this.world.blockers.has(body) || this.penalties.filter(p => p.team === team).length >= 2) return
+    this.delayed = { team, body, foul, remaining: this.options.periodSeconds * MINOR }
+    this.delayedFor = 0
+    this.onEvent?.({ type: 'delayed_penalty', penalty: this.delayed })
+  }
+
+  private callPenalty(): Penalty {
+    const penalty = this.delayed!
+    this.delayed = null
+    this.penalties.push(penalty)
+    this.ledger.record('Penalties', penalty.team)
+    return penalty
+  }
+
+  private stepPenalties(dt: number): boolean {
+    let over: Penalty | undefined
+    for (const p of this.penalties) if ((p.remaining -= dt) <= 0) over = p
+    if (over) {
+      this.penalties.splice(this.penalties.indexOf(over), 1)
+      this.onLineChange?.('penalty')
+      this.onEvent?.({ type: 'penalty_over', penalty: over })
+    }
+    if (!this.delayed) return false
+    this.delayedFor += dt
+    const owner = this.world.possession.owner
+    if (this.delayedFor < DELAY && (!owner || this.world.teamOf.get(owner) !== this.delayed.team)) return false
+    const penalty = this.callPenalty()
+    this.enterStoppage({ reason: 'penalty', againstTeam: penalty.team,
+      dot: endZoneDot(this.defendsOf(penalty.team), zSideOf(this.world.puck.pos.z)) }, penalty)
+    return true
+  }
+
   restart(periodSeconds?: number): void {
     this.shootout = null
+    this.delayed = this.scorer = null
+    this.penalties.length = 0
     this.onLineChange?.('regular')
     if (periodSeconds) this.options.periodSeconds = periodSeconds
     this.score[0] = 0
@@ -182,13 +269,16 @@ export class Match {
         }
         if (this.clock <= 0) {
           this.clock = 0
+          if (this.delayed) this.callPenalty() // served from the next period
           this.world.finishAttempt()
           this.phase = 'period_end'
           this.timer = 3.5
           this.onEvent?.({ type: 'period_end' })
           break
         }
-        const stop = this.rules.check(dt, !this.arcade)
+        if (this.stepPenalties(dt)) break
+        const up = this.advantage()
+        const stop = this.rules.check(dt, !this.arcade, up === null ? null : up ? 0 : 1)
         if (stop && (!this.arcade || stop.reason === 'net')) this.enterStoppage(stop)
         break
       }
@@ -222,6 +312,7 @@ export class Match {
               break
             }
             this.period++
+            if (this.isOvertime()) this.penalties.length = 0
             this.onLineChange?.(this.isOvertime() ? 'overtime' : 'swap')
             this.clock = this.isOvertime() ? this.options.periodSeconds / 2 : this.options.periodSeconds
             this.onEvent?.({ type: 'period_start' })
@@ -236,6 +327,8 @@ export class Match {
   }
 
   beginShootout() {
+    this.penalties.length = 0
+    this.delayed = null
     this.shootout = new Shootout()
     this.phase = 'between_attempts'
     this.timer = 1
@@ -269,8 +362,10 @@ export class Match {
     this.world.possession.drawAdvantage = null
     this.dot = dot
     this.timer = 1.2
+    this.scorer = null
+    this.onLineChange?.('penalty')
     for (const t of [0, 1] as const) {
-      placeTeam(this.teamSkaters[t], this.goalies[t], dot, this.attackDirOf(t))
+      placeTeam(this.teamSkaters[t], this.goalies[t], dot, this.attackDirOf(t), this.roles[t])
     }
     this.world.placePuck(dot.x, dot.z)
   }
@@ -283,12 +378,12 @@ export class Match {
       dot: endZoneDot(this.defendsOf(team), zSideOf(this.world.puck.pos.z)) })
   }
 
-  private enterStoppage(stop: Stoppage): void {
+  private enterStoppage(stop: Stoppage, penalty?: Penalty): void {
     this.world.finishAttempt()
     this.phase = 'stoppage'
     this.dot = stop.dot
     this.timer = 1.8
-    this.onEvent?.({ type: stop.reason })
+    this.onEvent?.({ type: stop.reason, penalty })
   }
 
   private pinPuck(): void {

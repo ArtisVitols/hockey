@@ -8,7 +8,7 @@ import { graphicsFailure, openGraphics, savedQuality } from './ui/graphics'
 import { chargedKind, FULL_CHARGE_SECONDS, ShotBuffer } from './input/release'
 import { drills, slotLayouts, type Drill } from './game/practice'
 import { GameSession } from './game/session'
-import { TEAMS, SKATER_ROLES } from './game/teams'
+import { TEAMS } from './game/teams'
 import {
   Scene,
   Mesh,
@@ -33,6 +33,7 @@ import { PlayerSwitcher } from './input/switching'
 import { autoShotTarget, pickOpenMate, leadPoint } from './ai/targeting'
 import type { ControlScheme } from './ui/menus'
 import { PlayerVisual } from './players/playerVisual'
+import type { AnimController } from './players/animController'
 import { DIFFICULTIES } from './ai/skaterBrain'
 import { buildCrowd } from './arena/crowd'
 import { Sound } from './audio/sound'
@@ -45,6 +46,8 @@ import { buildBenches } from './arena/benches'
 import { Officials } from './arena/officials'
 import { Scoreboard } from './arena/scoreboard'
 import type { SkaterBody } from './physics/skaterBody'
+import { ReplayDirector, ReplayRecorder } from './render/replay'
+import { readPad } from './input/gamepad'
 
 import { IceEffects } from './render/iceEffects'
 import { clubs, exhibition, results } from './ui/exhibition'
@@ -98,16 +101,17 @@ async function start() {
   const period = Number(params.get('period'))
   const session = new GameSession(seed, difficulty, Number.isFinite(period) && period > 0 ? period : 180)
   const { world, match, teams: teamSkaters, goalies, keepers: goalieBrains } = session
-  const [mateBrain, cpuBrain] = session.brains
   const visuals = new Map<SkaterBody, PlayerVisual>()
+  const sweaterOf = new Map<SkaterBody, number>()
   const numbers = [0,0]
   for (const body of [...world.skaters,...session.extras]) {
     const def = TEAMS[world.teamOf.get(body)!]
     const team = world.teamOf.get(body)!
     const index=numbers[team]!
     numbers[team]=index+1
-    const visual = new PlayerVisual(def.colors,world.blockers.has(body),playerModel,
-      [19,12,88,4,27,31,9][index],def.name)
+    const number = [19,12,88,4,27,31,9][index]!
+    sweaterOf.set(body, number)
+    const visual = new PlayerVisual(def.colors,world.blockers.has(body),playerModel,number,def.name)
     visuals.set(body, visual)
     scene.add(visual.group)
   }
@@ -118,6 +122,15 @@ async function start() {
     { jersey: 0x14161a, pants: 0x14161a, accent: 0x14161a, skin: 0xd9a37e }, false, playerModel, [7, 44, 58][i]!, '', i ? 'linesman' : 'referee')) : []
   for (const visual of officialVisuals) scene.add(visual.group)
   const onIce: SkaterBody[] = []
+  const cast = [...visuals.values(), ...officialVisuals]
+  const recorder = new ReplayRecorder([...visuals.keys(), ...officials.bodies.slice(0, officialVisuals.length)], officials.bodies)
+  const director = new ReplayDirector(recorder, () => { for (const visual of cast) visual.anim.reset() })
+  // animation triggers are played now and kept for the replay
+  const act = (body: SkaterBody, play: (anim: AnimController) => void) => {
+    const anim = visuals.get(body)?.anim
+    if (anim) play(anim)
+    recorder.act(body, anim => { if (anim) play(anim) })
+  }
 
   // P1 input: both schemes instantiated, one active at a time
   const input = new KeyboardMouseInput(camera)
@@ -165,15 +178,19 @@ async function start() {
     goalLights.set(side, light)
   }
 
-  world.onRelease = (body,kind)=>visuals.get(body)?.anim.playShot(kind)
-  world.onReceive = body=>visuals.get(body)?.anim.receive()
-  world.onPoke = body=>visuals.get(body)?.anim.playPoke()
+  world.onRelease = (body,kind)=>act(body,anim=>anim.playShot(kind))
+  world.onReceive = body=>act(body,anim=>anim.receive())
+  world.onPoke = body=>act(body,anim=>anim.playPoke())
 
   let bannerUntil = 0
   let goalAt = -Infinity
   let goalBy: 0 | 1 = 0
-  const showBanner = (text: string, seconds: number) => {
+  let replayed = true
+  let replayClock = 0 // seconds spent in replays, which the match clock never sees
+  const detail = document.getElementById('hud-detail')!
+  const showBanner = (text: string, seconds: number, small = '') => {
     banner.textContent = text
+    detail.textContent = small
     banner.classList.add('show')
     bannerUntil = session.elapsed + seconds
   }
@@ -181,7 +198,11 @@ async function start() {
   match.onEvent = (e) => {
     switch (e.type) {
       case 'goal': {
-        showBanner('GOAL!', 2.2)
+        const club = TEAMS[e.scoringTeam ?? 0].name
+        showBanner('GOAL!', 2.6, [e.powerPlay ? 'POWER PLAY' : '', e.scorer ? `${club} #${sweaterOf.get(e.scorer)}` : club,
+          e.assist ? `ASSIST #${sweaterOf.get(e.assist)}` : ''].filter(Boolean).join(' · '))
+        recorder.mark()
+        replayed = false
         const side = match.defendsOf(e.scoringTeam === 0 ? 1 : 0)
         goalLights.get(side)!.intensity = 60
         goalAt = session.elapsed
@@ -190,6 +211,16 @@ async function start() {
         crowd.setExcitement(1, goalBy)
         break
       }
+      case 'delayed_penalty':
+        showBanner('DELAYED PENALTY', 1.6, TEAMS[e.penalty!.team].name)
+        break
+      case 'penalty':
+        showBanner(e.penalty!.foul, 1.8, `${TEAMS[e.penalty!.team].name} #${sweaterOf.get(e.penalty!.body)} · ${Math.round(e.penalty!.remaining)} SECONDS`)
+        sound.whistle()
+        break
+      case 'penalty_over':
+        showBanner('PENALTY OVER', 1.4, TEAMS[e.penalty!.team].name)
+        break
       case 'offside':
         showBanner('OFFSIDE', 1.6)
         sound.whistle()
@@ -215,6 +246,7 @@ async function start() {
         showBanner(match.isOvertime() ? 'OVERTIME' : `PERIOD ${match.period}`, 2)
         break
       case 'puck_drop':
+        recorder.clear()
         sound.crowdSwell(0.18, 1.5)
         break
       case 'game_over': {
@@ -284,14 +316,16 @@ async function start() {
   })
   const setup = exhibition(() => sound.mix())
   settings()
-  world.onCheck = checker => visuals.get(checker)?.anim.playCheck()
-  world.onStumble = victim => visuals.get(victim)?.anim.playStumble()
+  world.onCheck = checker => act(checker,anim=>anim.playCheck())
+  world.onStumble = victim => act(victim,anim=>anim.playStumble())
   world.onAction = kind => {
     if (match.phase !== 'play') return
     sound.action(kind,world.lastSave)
   }
   world.puck.onMesh=(x,y,z,speed)=>{
-    if (!preferences.reduced) response.impact(x,y,z,speed)
+    if (preferences.reduced) return
+    response.impact(x,y,z,speed)
+    recorder.act(null,() => response.impact(x,y,z,speed))
   }
   world.puck.onPost = () => sound.post()
   if (params.get('ai') !== null) {
@@ -317,6 +351,9 @@ async function start() {
   let controlled2 = switcher2.current
 
   function restart(period?: number) {
+    endReplay()
+    replayed = true
+    recorder.clear()
     setPaused(false)
     banner.classList.remove('show')
     bannerUntil = 0
@@ -363,8 +400,7 @@ async function start() {
     classic.clearQueued()
     world.intents.set(controlled, activeInput().intent)
     const d = DIFFICULTIES[r.difficulty]!
-    cpuBrain.diff = d
-    mateBrain.diff = d
+    session.setDifficulty(d)
     pauseMenu.setSelected('difficulty', r.difficulty)
     pauseMenu.setSelected('controls', r.controls)
     restart(r.periodSeconds)
@@ -399,9 +435,7 @@ async function start() {
     localStorage.setItem('hockey.camera', v)
   }
   pauseMenu.onDifficulty = (v) => {
-    const d = DIFFICULTIES[v]!
-    cpuBrain.diff = d
-    mateBrain.diff = d
+    session.setDifficulty(DIFFICULTIES[v]!)
   }
   pauseMenu.onControls = (v) => {
     resetInput()
@@ -435,6 +469,59 @@ async function start() {
   })
 
   const engine = new Engine()
+
+  // ---- goal replays: picture only, the match waits
+  const replayTag = document.getElementById('replay-tag')!
+  function startReplay() {
+    replayed = true
+    if (!preferences.replays || orbit || session.drill || !document.querySelector('#menu.hidden')) return
+    if (!director.start(match.attackDirOf(goalBy), camera)) return
+    replayTag.hidden = false
+    banner.classList.remove('show')
+    bannerUntil = 0
+  }
+  function endReplay() {
+    if (!director.active) return
+    director.stop(camera)
+    replayTag.hidden = true
+    for (const light of goalLights.values()) light.intensity = 0
+    follow.update(4, puckMesh.position.copy(world.puck.pos), world.puck.pos, match.defendsOf(0))
+    resetInput()
+  }
+  // any key, click or pad button skips; the same press must not reach the game
+  const skip = (event: Event) => {
+    // keys still held from play repeat, and late presses were meant for the game
+    if (!director.active || (event instanceof KeyboardEvent && event.repeat)) return
+    event.stopImmediatePropagation()
+    event.preventDefault()
+    if (director.shown > 0.5) endReplay()
+  }
+  window.addEventListener('keydown', skip, true)
+  window.addEventListener('pointerdown', skip, true)
+  let padHeld = true
+  function skipByPad() {
+    const pressed = !!readPad()?.buttons.some(b => b.pressed)
+    if (pressed && !padHeld && director.active && director.shown > 0.5) endReplay()
+    padHeld = pressed
+  }
+  function showReplay(dt: number) {
+    if (!director.update(dt, camera, (i, play) => play(cast[i]?.anim))) return endReplay()
+    replayClock += dt * director.speed
+    goalLights.get(match.attackDirOf(goalBy))!.intensity = recorder.time >= 0 ? 60 : 0
+    const step = dt * director.speed
+    cast.forEach((visual, i) => {
+      visual.group.visible = recorder.onIce(i) && (i < visuals.size || graphics.officials === 'On')
+      if (!visual.group.visible) return
+      visual.charge = 0
+      visual.celebrating = false
+      visual.setDistance(visual.group.position.distanceTo(camera.position))
+      visual.sync(recorder.stand[i]!, 1, step, recorder.puck, recorder.owner === i)
+    })
+    puckMesh.position.copy(recorder.puck)
+    for (const ring of [locator, controlRing, aimRing, targetRing]) ring.visible = false
+    response.update(step)
+    iceEffects.update(step, [])
+  }
 
   // ---- P1 aim resolution: mouse scheme aims at the cursor, classic scheme
   // auto-aims (open goal corner for shots, most-open teammate for passes)
@@ -608,14 +695,14 @@ async function start() {
     if (i.dekeDir !== 0) world.deke(controlled, i.dekeDir)
   }
 
-  session.onButterfly = g => visuals.get(g)?.anim.playButterfly()
+  session.onButterfly = g => act(g,anim=>anim.playButterfly())
   session.afterPhysics = (stepDt, playing) => {
     queued.step(stepDt,world,playing)
     padQueue.step(stepDt,world,playing)
   }
 
   function stepSim(dt: number) {
-    if (paused) return
+    if (paused || director.active) return
     if (!teamSkaters[0].includes(controlled)) swapControlled(switcher.reset())
     if (!teamSkaters[1].includes(controlled2)) {
       if (world.intents.has(controlled2)) world.intents.set(controlled2,emptyIntent())
@@ -625,6 +712,7 @@ async function start() {
     updateP1(dt)
     updateP2(dt)
     session.step(dt, mode === 'demo' ? null : controlled, mode === '2p' ? controlled2 : null)
+    if (match.phase === 'play' || match.phase === 'goal') recorder.record(dt, world)
   }
 
   const puckShown = new Vector3()
@@ -697,7 +785,13 @@ async function start() {
     const {Shots,Saves,Completed,Passes} = match.ledger.totals
     const pulled = goalieBrains.map((brain,t)=>brain.enabled ? '' : ' · '+TEAMS[t]!.name.slice(0,3)+' EMPTY').join('')
     const status = power ? 'POWER '+Math.round(100*power)+'%' : world.passTarget ? 'PASS' : possession
-    const live = `${status}${pulled} · SHOTS ${Shots.join('–')} · SV ${Saves.join('–')} · PASS ${Completed[0]}/${Passes[0]} ${Completed[1]}/${Passes[1]}`
+    // special teams take the place of the passing numbers
+    const up = match.advantage()
+    const short = match.penalties.length ? Math.ceil(Math.min(...match.penalties.filter(p => up === null || p.team !== up).map(p => p.remaining))) : 0
+    const left = `${Math.floor(short / 60)}:${(short % 60).toString().padStart(2, '0')}`
+    const special = match.delayed ? `${TEAMS[match.delayed.team].name} DELAYED PENALTY` : !short ? '' : up === null ? `4 ON 4 ${left}` : `${TEAMS[up].name} POWER PLAY ${left}`
+    sbLive.classList.toggle('power', !!special)
+    const live = special ? `${special} · SHOTS ${Shots.join('–')}` : `${status}${pulled} · SHOTS ${Shots.join('–')} · SV ${Saves.join('–')} · PASS ${Completed[0]}/${Passes[0]} ${Completed[1]}/${Passes[1]}`
     if (sbLive.textContent !== live) sbLive.textContent = live
     targetRing.visible = !!world.passTarget
     if (world.passTarget) targetRing.position.set(world.passTarget.pos.x,0.021,world.passTarget.pos.z)
@@ -708,48 +802,27 @@ async function start() {
       names: [TEAMS[0].name, TEAMS[1].name], colors: [TEAMS[0].colors.jersey, TEAMS[1].colors.jersey],
       score: [match.score[0], match.score[1]], shots: [Shots[0]!, Shots[1]!],
       clock: `${m}:${s.toString().padStart(2, '0')}`,
-      period: contest ? 'SHOOTOUT' : session.drill ? 'TRAINING' : match.isOvertime() ? 'OVERTIME' : `PERIOD ${match.period}`,
+      period: contest ? 'SHOOTOUT' : session.drill ? 'TRAINING' : up !== null ? `POWER PLAY ${left}` : match.isOvertime() ? 'OVERTIME' : `PERIOD ${match.period}`,
       goal: session.elapsed - goalAt < 2.6 ? goalBy : null,
     }, preferences.reduced ? 0 : session.elapsed)
   }
 
-  renderer.setAnimationLoop(() => {
-    if (document.hidden) return
-    navigatePad()
-    const now = performance.now()
-    const elapsed = (now - lastTime) / 1000
-    const dt = paused ? 0 : Math.min(elapsed, 0.05)
-    lastTime = now
-    const stepStart = trace ? performance.now() : 0
-    const alpha = paused || manualClock ? 1 : engine.advance(elapsed, stepSim)
-
-
-
-    const cpuMs = trace ? performance.now()-stepStart : 0
-    response.update(dt)
-    crowd.setTime(preferences.reduced?0:session.elapsed)
-    if (bannerUntil && session.elapsed >= bannerUntil) {
-      banner.classList.remove('show')
-      bannerUntil = 0
-    }
-    if (Number.isFinite(goalAt)) {
-      const age = session.elapsed - goalAt
-      if (age >= 2.2) for (const light of goalLights.values()) light.intensity = 0
-      if (age >= 2.6) crowd.setExcitement(age < 4.2 ? 0.45 : 0, goalBy)
-      if (age >= 4.2) goalAt = -Infinity
-    }
-    updateScoreboard()
-
+  // players, puck, officials, markers and camera of the running match
+  function showPlay(alpha: number, dt: number) {
     // sticks aim at the interpolated puck that is actually drawn
     puckShown.copy(world.puck.prevPos).lerp(world.puck.pos, alpha)
     for (const [body, visual] of visuals) {
-      visual.group.visible = world.skaters.includes(body)
+      const boxed = !world.skaters.includes(body) && session.boxed(body)
+      visual.group.visible = boxed || world.skaters.includes(body)
       if (!visual.group.visible) continue
+      visual.celebrating = match.phase === 'goal' && !!match.scorer && world.teamOf.get(body) === goalBy &&
+        !world.blockers.has(body) && (body === match.scorer || session.elapsed - goalAt > 0.5)
       visual.charge = world.possession.owner !== body ? 0 :
         body === controlled && mode !== 'demo' ? Math.max(activeInput().shootCharge, pad.shootCharge) :
         body === controlled2 && mode === '2p' ? pad.shootCharge : 0
       visual.setDistance(visual.group.position.distanceTo(camera.position))
       visual.sync(body, alpha, dt, puckShown, world.possession.owner === body)
+      if (boxed) visual.group.position.y = 0.18 // floor of the penalty box
     }
     const tmp = puckMesh.position
     tmp.copy(world.puck.prevPos).lerp(world.puck.pos, alpha)
@@ -784,6 +857,38 @@ async function start() {
     follow.reduced = preferences.reduced
     if (orbit) orbit.controls.update()
     else follow.update(dt, mode === 'demo' || !world.skaters.includes(controlled) ? puckMesh.position : visuals.get(controlled)!.group.position, puckMesh.position, match.defendsOf(0), world.puck.vel, world.passTarget?.pos)
+  }
+
+  renderer.setAnimationLoop(() => {
+    if (document.hidden) return
+    navigatePad()
+    skipByPad()
+    const now = performance.now()
+    const elapsed = (now - lastTime) / 1000
+    const dt = paused ? 0 : Math.min(elapsed, 0.05)
+    lastTime = now
+    const stepStart = trace ? performance.now() : 0
+    const alpha = paused || manualClock ? 1 : engine.advance(elapsed, stepSim)
+
+
+
+    const cpuMs = trace ? performance.now()-stepStart : 0
+    if (!director.active) response.update(dt)
+    crowd.setTime(preferences.reduced?0:session.elapsed + replayClock)
+    if (bannerUntil && session.elapsed >= bannerUntil) {
+      banner.classList.remove('show')
+      bannerUntil = 0
+    }
+    if (Number.isFinite(goalAt)) {
+      const age = session.elapsed - goalAt
+      if (age >= 2.2) for (const light of goalLights.values()) light.intensity = 0
+      if (age >= 2.6) crowd.setExcitement(age < 4.2 ? 0.45 : 0, goalBy)
+      if (age >= 4.2) goalAt = -Infinity
+    }
+    updateScoreboard()
+    if (!replayed && match.phase === 'goal' && session.elapsed - goalAt >= 2.7) startReplay()
+    if (director.active) showReplay(paused ? 0 : dt)
+    else showPlay(alpha, dt)
 
     if (!document.hidden && !paused && !manualClock) quality.frame(elapsed)
     iceEffects.render(renderer)
@@ -822,6 +927,9 @@ async function start() {
     actors(): {sweater:boolean,visible:boolean}[]
     project(x: number,z: number): {x:number,z:number}
     statistics(): Record<string, number[]>
+    // start or advance the goal replay without the frame clock
+    replay(seconds?: number): { active: boolean, time: number }
+    foul(team: 0 | 1): void
     seed: number
     player(index?: number): { x: number; z: number; index: number }
     p1move(): { x: number; z: number }
@@ -845,6 +953,12 @@ async function start() {
       return { x: (1+p.x)*innerWidth/2, z: (1-p.y)*innerHeight/2 }
     },
     statistics: () => match.statistics(),
+    replay: (seconds = 0) => {
+      if (seconds && !director.active && !replayed) startReplay()
+      for (let left = seconds; left > 0 && director.active; left -= 1 / 60) showReplay(1 / 60)
+      return { active: director.active, time: recorder.time }
+    },
+    foul: team => match.foul('TRIPPING', teamSkaters[team].at(-1)!),
     seed,
     player: (index = teamSkaters[0].indexOf(controlled)) => {
       const body = teamSkaters[0][index]!
@@ -856,6 +970,7 @@ async function start() {
     hasPossession: () => world.possession.owner === controlled,
     shoot: (x, z, charge) => world.shoot(controlled, x, z, charge),
     advance: (seconds: number) => {
+      endReplay()
       if (paused) return // pause menu freezes the sim, same as the RAF loop
       const stepDt = Engine.STEP
       const steps = Math.round(seconds / stepDt)
@@ -897,7 +1012,7 @@ async function start() {
         attackDir: [match.attackDirOf(0), match.attackDirOf(1)],
         teams: ([0, 1] as const).map((t) =>
           teamSkaters[t].map((s, i) => ({
-            role: SKATER_ROLES[i]!,
+            role: match.roles[t][i]!,
             x: s.pos.x,
             z: s.pos.z,
           })),

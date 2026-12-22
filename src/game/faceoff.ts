@@ -1,7 +1,7 @@
 import { RINK, GOAL } from '../config'
 import { boardsSDF, boardsNormal } from '../physics/geometry'
 import type { SkaterBody } from '../physics/skaterBody'
-import type { Role } from './teams'
+import type { LineRole, Role } from './teams'
 import { SKATER_ROLES } from './teams'
 
 export interface Dot {
@@ -56,19 +56,20 @@ export function placeTeam(
   goalie: SkaterBody,
   dot: Dot,
   attackDir: 1 | -1,
+  roles: readonly LineRole[],
 ): void {
   const slots = faceoffSlots(dot, attackDir)
-  SKATER_ROLES.forEach((role, i) => {
+  roles.forEach((role, i) => {
     const s = skaters[i]
-    if (!s) return
-    const slot = slots[role as Exclude<Role, 'G'>]
+    if (!s || role === 'X') return
+    const slot = slots[role]
     s.pos.set(slot.x, 0, slot.z)
     s.prevPos.copy(s.pos)
     s.vel.set(0, 0, 0)
     s.stickOffset = 0
     s.heading = attackDir > 0 ? 0 : Math.PI
   })
-  const extra = skaters[5]
+  const extra = skaters[roles.indexOf('X')]
   if (extra) {
     extra.pos.set(dot.x - attackDir*3.5,0,dot.z)
     extra.prevPos.copy(extra.pos)

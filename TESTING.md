@@ -127,3 +127,5 @@ For a simulation-only endurance run use `VITE_ENDURANCE=1 npm test -- endurance 
 Use `node qa/roadmap/hardware-soak.mjs Low` or `node qa/roadmap/hardware-soak.mjs High` on the corresponding physical device after building. Set `WEBGL=1` for WebGL2. The headed runner plays demo matches, clicks rematch, fails if the page is hidden and samples post-GC counters every ten minutes for two hours. Keep the browser foreground, close unrelated workloads and preserve stdout and stderr. This runner has been syntax checked only on the current headless workstation. Review GPU object and audio loop counts manually alongside the automated checks. The `loops` counter tracks looping AudioBufferSourceNodes, which cover the current music and crowd beds.
 
 Run `node tools/run-smoke.mjs menu-paths` for Tab and Shift+Tab wrapping, focus restoration, second-slot controller navigation, binding conflicts and persisted settings. Run `node tools/run-smoke.mjs poses event-audio` for rig and audio checks. These are included in the unfiltered suite.
+
+Penalties, celebration and replay in the running game: `node tools/run-smoke.mjs broadcast` (add `SHOTS=dir` for pictures).

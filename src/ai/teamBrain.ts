@@ -3,6 +3,7 @@ import type { World } from '../physics/world'
 import type { SkaterBody } from '../physics/skaterBody'
 import type { PlayerIntent } from '../input/intent'
 import { steerToward, stop } from './steering'
+import type { LineRole } from '../game/teams'
 import { decideCarrier, type CarrierAction, type Difficulty } from './skaterBrain'
 import {
   teamState,
@@ -14,8 +15,9 @@ import {
   type Pt,
 } from './positioning'
 
-// Index order in `skaters` matches game/teams SKATER_ROLES: C, LW, RW, D1, D2.
-const ROLES: SkaterRole[] = ['C', 'LW', 'RW', 'D1', 'D2', 'C']
+const isDefense = (role: LineRole | undefined) => role === 'D1' || role === 'D2'
+// the extra attacker makes a centre's decisions
+const job = (role: LineRole): SkaterRole => role === 'X' ? 'C' : role
 
 // Team tactical brain: classifies the situation (offense / breakout /
 // advance / defense / forecheck / neutral), sends every skater to his
@@ -23,6 +25,8 @@ const ROLES: SkaterRole[] = ['C', 'LW', 'RW', 'D1', 'D2', 'C']
 export class TeamBrain {
   challenger?: SkaterBody
   slotGuard?: SkaterBody
+  // playing short because of a penalty
+  manDown = false
   lateMargin = 0
   tagUp = false
   enforceEntry = true
@@ -51,6 +55,8 @@ export class TeamBrain {
     private attackDirOf: () => 1 | -1,
     public diff: Difficulty,
     private seed = 1,
+    // jobs of `skaters`, same order
+    private roles: readonly LineRole[] = ['C', 'LW', 'RW', 'D1', 'D2'],
   ) {
     this.rand = this.createRandom()
   }
@@ -120,8 +126,9 @@ export class TeamBrain {
     // crossed over to pressure, the remaining defender takes that job.
     let guard: SkaterBody | undefined
     if (state === 'defense') {
-      const weak = puck.pos.z > 0 ? 3 : 4
-      for (const index of [weak,7-weak,0,2,1]) {
+      const pair = [this.roles.indexOf('D1'), this.roles.indexOf('D2')]
+      if (puck.pos.z <= 0) pair.reverse()
+      for (const index of [...pair,0,2,1]) {
         const candidate = this.skaters[index]
         if (candidate && candidate !== excluded && candidate !== chaser && candidate.stunTimer <= 0) {
           guard = candidate
@@ -137,12 +144,18 @@ export class TeamBrain {
       this.formationState = state
       this.formationTimer = this.diff.reaction * 0.3
       this.targets = this.skaters.map((_, idx) => {
-        const target = roleTarget(ROLES[idx]!, state, puck.pos.x, puck.pos.z, a)
-        if (idx === 5) {
+        const role = this.roles[idx]!
+        const target = roleTarget(job(role), state, puck.pos.x, puck.pos.z, a)
+        if (role === 'X') {
           target.x = puck.pos.x - 4*a
           target.z = puck.pos.z > 0 ? -5 : 5
         }
-        if (state === 'offense' && idx < 3) {
+        if (this.manDown && state === 'defense' && !isDefense(role) && role !== 'X') {
+          // penalty kill box: forwards above the slot, sliding with the puck
+          target.x = -a * (GOAL.lineX - 9)
+          target.z = (this.roles.includes('LW') ? role === 'C' ? 3.2 : -3.2 : 0) + puck.pos.z * 0.25
+        }
+        if (state === 'offense' && !isDefense(role) && role !== 'X') {
           // Slide into space on the open side of a nearby marker.
           for (const opponent of this.world.skaters) {
             if (this.world.teamOf.get(opponent) === this.team) continue
@@ -151,7 +164,7 @@ export class TeamBrain {
           }
           target.z = Math.max(-12, Math.min(12, target.z))
         }
-        if (state === 'defense' && idx >= 3 && target.z * puck.pos.z > 0) {
+        if (state === 'defense' && (isDefense(role) || role === 'X') && target.z * puck.pos.z > 0) {
           target.x += (puck.pos.x - target.x) * 0.18
           target.z += (puck.pos.z - target.z) * 0.22
         }
@@ -187,7 +200,7 @@ export class TeamBrain {
         return
       }
       if (owner === s) {
-        this.driveCarrier(s, ROLES[idx]!, state, intent, a)
+        this.driveCarrier(s, job(this.roles[idx]!), state, intent, a)
         return
       }
 
@@ -252,8 +265,9 @@ export class TeamBrain {
       }
       return best
     }
-    const FORWARDS = [0, 1, 2]
-    const DEFENSE = this.skaters.length === 3 ? [2, 1] : [3, 4]
+    const FORWARDS = this.roles.flatMap((role, i) => role === 'X' || isDefense(role) ? [] : [i])
+    // three forwards in overtime: the wingers cover down low
+    const DEFENSE = this.roles.some(isDefense) ? this.roles.flatMap((role, i) => isDefense(role) ? [i] : []) : [2, 1]
 
     if (wePossess) {
       // loose-rebound insurance only: no chaser while a teammate carries
@@ -318,6 +332,11 @@ export class TeamBrain {
         this.world.passTo(carrier, action.to)
         break
       case 'carry':
+        // killing a penalty under pressure: off the boards and down the ice
+        if (this.manDown && pressured && carrier.pos.x * a < -4) {
+          this.world.pass(carrier, a * GOAL.lineX, (carrier.pos.z < 0 ? -1 : 1) * 11)
+          break
+        }
         this.route = action
         steerToward(intent, carrier, action.tx, action.tz, action.sprint)
         break

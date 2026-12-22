@@ -3,7 +3,7 @@ import type { World } from '../physics/world'
 import { SKATER_RADIUS, type SkaterBody } from '../physics/skaterBody'
 import { neutralDot, endZoneDot, zSideOf, type Dot } from './faceoff'
 
-export type StoppageReason = 'offside' | 'icing' | 'net' | 'cover'
+export type StoppageReason = 'offside' | 'icing' | 'net' | 'cover' | 'penalty'
 
 export interface Stoppage {
   reason: StoppageReason
@@ -37,7 +37,8 @@ export class Rules {
       dot: neutralDot(this.attackDirOf(team), zSideOf(this.world.puck.pos.z)) }
   }
 
-  check(dt = 1 / 120, allowDelay = false): Stoppage | null {
+  // `shorthanded` may ice the puck freely while killing a penalty
+  check(dt = 1 / 120, allowDelay = false, shorthanded: 0 | 1 | null = null): Stoppage | null {
     const puck = this.world.puck
     const prevX = this.prevPuckX
     const curX = puck.pos.x
@@ -83,7 +84,7 @@ export class Rules {
 
     // ---- icing: released from behind center, crosses the far goal line
     // outside the goal frame, untouched (unowned)
-    if (this.world.possession.owner === null) {
+    if (this.world.possession.owner === null && touch !== shorthanded) {
       const goalLine = GOAL.lineX
       const crossedGoalLine = prevX * a < goalLine && curX * a >= goalLine
       const outsideFrame = Math.abs(puck.pos.z) > GOAL.width / 2

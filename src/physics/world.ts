@@ -12,6 +12,8 @@ import { collideCircleWithNets } from './geometry'
 
 export type HockeyAction = 'Shots' | 'Passes' | 'Hits' | 'Saves' | 'Completed' | 'Clearances' | 'Misses' | 'Blocks' | 'Deflections' | 'Recoveries' | 'Interceptions'
 
+export type Foul = 'TRIPPING' | 'INTERFERENCE' | 'CHECKING FROM BEHIND'
+
 export interface GoalEvent {
   // +1 = goal at +x end, -1 = goal at -x end
   side: 1 | -1
@@ -38,6 +40,14 @@ export class World {
   onCheck?: (checker: SkaterBody) => void
   onStumble?: (victim: SkaterBody) => void
   onAction?: (action: HockeyAction, team: 0 | 1) => void
+  onFoul?: (foul: Foul, offender: SkaterBody) => void
+  // latest players in control, oldest first, for goal and assist credit
+  readonly touches: SkaterBody[] = []
+  // seconds an opponent of `team` has been visibly winding up a shot
+  windupAgainst(team: 0 | 1): number {
+    const prep = this.preparing
+    return prep && this.teamOf.get(prep.shooter) !== team ? releaseProfile[prep.kind].delay - prep.remaining : 0
+  }
   private shooter?: SkaterBody
   private deflected = false
   private shotTeam: 0 | 1 | undefined
@@ -168,6 +178,8 @@ export class World {
     }
     if (owner) this.shooter = undefined
     if (owner && owner !== this.prevOwner) {
+      if (this.touches.at(-1) !== owner) this.touches.push(owner)
+      if (this.touches.length > 4) this.touches.shift()
       const team = this.teamOf.get(owner)
       if (team !== undefined) {
         this.lastControlTeam = this.lastTouchTeam = team
@@ -406,6 +418,17 @@ export class World {
     // must be roughly facing the puck
     const facing = (dx * Math.cos(poker.heading) + dz * Math.sin(poker.heading)) / (d || 1)
     if (facing < 0.25) return false
+    // Close to the body a stick can take the skates away, most of all when it
+    // comes from the side or behind.
+    const ox = owner.pos.x - poker.pos.x
+    const oz = owner.pos.z - poker.pos.z
+    const gap = Math.hypot(ox, oz)
+    const chasing = ox * Math.cos(owner.heading) + oz * Math.sin(owner.heading) > 0.3 * gap
+    if (this.onFoul && gap < 1.1 && this.random.next() < (chasing ? 0.5 : 0.16)) {
+      owner.stunTimer = 0.8
+      this.onStumble?.(owner)
+      this.onFoul('TRIPPING', poker)
+    }
     this.possession.release(0.45)
     // knock the puck onward, away from the poker
     this.puck.vel.x = (dx / d) * 7
@@ -442,8 +465,13 @@ export class World {
     victim.vel.z += nz * impulse
     // checker bleeds speed delivering the hit
     checker.vel.multiplyScalar(0.45)
+    const behind = nx * Math.cos(victim.heading) + nz * Math.sin(victim.heading) > 0.75 && impulse > 5.5
+    const away = this.possession.owner !== victim &&
+      Math.hypot(victim.pos.x - this.puck.pos.x, victim.pos.z - this.puck.pos.z) > 2.2
     if (this.possession.owner === victim) this.possession.release(0.35)
     this.onStumble?.(victim)
+    if (away) this.onFoul?.('INTERFERENCE', checker)
+    else if (behind) this.onFoul?.('CHECKING FROM BEHIND', checker)
     this.action('Hits', checker)
     return victim
   }
@@ -532,5 +560,6 @@ export class World {
     this.shotTeam = undefined
     this.goalLatch = false
     this.lastControlTeam = this.lastTouchTeam = null
+    this.touches.length = 0
   }
 }

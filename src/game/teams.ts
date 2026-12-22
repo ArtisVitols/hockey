@@ -36,6 +36,17 @@ const LINEUP: Record<Role, [number, number]> = {
 
 export const SKATER_ROLES: Role[] = ['C', 'LW', 'RW', 'D1', 'D2']
 
+// Jobs of a line by the number of skaters left; 'X' is the extra attacker who
+// replaces a pulled goalie. Three skaters means overtime or two men short.
+export type LineRole = Exclude<Role, 'G'> | 'X'
+
+export function lineRoles(skaters: number, overtime = false, extra = false): LineRole[] {
+  const roles: LineRole[] = skaters >= 5 ? ['C', 'LW', 'RW', 'D1', 'D2'] :
+    skaters === 4 ? ['C', 'LW', 'D1', 'D2'] : overtime ? ['C', 'LW', 'RW'] : ['C', 'D1', 'D2']
+  if (extra) roles.push('X')
+  return roles
+}
+
 export function lineupPosition(role: Role, defends: -1 | 1): { x: number; z: number } {
   const [x, z] = LINEUP[role]
   return defends === -1 ? { x, z } : { x: -x, z }

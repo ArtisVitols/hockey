@@ -1,7 +1,7 @@
 import type { HockeyAction } from '../physics/world'
 
 type Team = 0 | 1
-export type Outcome = HockeyAction | 'Goals' | 'Faceoffs' | 'Own goals'
+export type Outcome = HockeyAction | 'Goals' | 'Faceoffs' | 'Own goals' | 'Penalties' | 'Power play goals'
 type Pair = [number, number]
 function pair(): Pair { return [0,0] }
 
@@ -10,7 +10,7 @@ export class MatchLedger {
     Goals: pair(), Shots: pair(), Saves: pair(), Misses: pair(), Blocks: pair(),
     Deflections: pair(), Hits: pair(), Passes: pair(), Completed: pair(),
     Recoveries: pair(), Interceptions: pair(), Clearances: pair(),
-    Faceoffs: pair(), 'Own goals': pair(), 'Control (s)': pair(),
+    Faceoffs: pair(), 'Own goals': pair(), Penalties: pair(), 'Power play goals': pair(), 'Control (s)': pair(),
   }
   readonly periods: Pair[] = []
   awaitingDraw = false

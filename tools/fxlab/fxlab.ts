@@ -1,7 +1,7 @@
 // Ice, light and post effects with a few posed skaters, without crowd, nets or
 // game. /tools/fxlab/?renderer=webgpu&fx=ao,bloom&aa=msaa&mode=skate&cam=0,5,9
 // mode: skate (loops of cuts and a hockey stop), axes (stamps that show texture
-// orientation), clean. Sets document.title to 'done' after the last frame.
+// orientation), clean. joy=1 raises the sticks after a goal. Sets document.title to 'done' after the last frame.
 import { Mesh, MeshStandardMaterial, CylinderGeometry, PerspectiveCamera, Scene, Vector3 } from 'three'
 import { Node } from 'three/webgpu'
 import { createRenderer, requestedRenderer } from '../../src/render/renderer'
@@ -99,7 +99,8 @@ poses.forEach(({ body, x, z }, i) => {
   body.pos.set(x, 0, z)
   body.prevPos.copy(body.pos)
   body.heading = i ? 0.4 : 2.2
-  for (let t = 0; t < 0.5; t += 1 / 60) visual.sync(body, 1, 1 / 60, body.pos, false)
+  visual.celebrating = q.has('joy')
+  for (let t = 0; t < 1; t += 1 / 60) visual.sync(body, 1, 1 / 60, body.pos, false)
   scene.add(visual.group)
 })
 if (mode === 'skate') {

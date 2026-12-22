@@ -31,6 +31,8 @@ const _pole = new Vector3()
 const _down = new Vector3()
 const _m = new Matrix4()
 const _q = new Quaternion()
+const _raised = new Vector3()
+const UP = new Vector3(0, 1, 0)
 const _offset: BladeOffset = { angle: 0, reach: 0, lift: 0 }
 
 // Owns one player's scene-graph presence. Prefers the Blender-built model and
@@ -41,6 +43,10 @@ export class PlayerVisual {
   readonly anim: AnimController
   // slap shot wind-up of a human player, 0..1
   charge = 0
+  // stick overhead after a goal
+  celebrating = false
+  private joy = 0
+  private pump = 0
   // true once a numbered club sweater has been painted
   dressed = false
   private rig: Rig
@@ -162,6 +168,8 @@ export class PlayerVisual {
     const ease = 1 - Math.exp(-14 * dt)
     this.onPuck += ((hasPuck && !this.goalie ? 1 - windup : 0) - this.onPuck) * ease
     this.backhand += ((body.stickOffset < -0.35 ? 1 : 0) - this.backhand) * ease
+    this.joy += ((this.celebrating && !this.anim.down ? 1 : 0) - this.joy) * (1 - Math.exp(-6 * dt))
+    this.pump += dt
     if (this.goalie) this.holdGoalieStick(body)
     else this.holdStick(body, puckPos, windup)
   }
@@ -223,16 +231,28 @@ export class PlayerVisual {
     _heel.addScaledVector(_side, PUCK_SIDE * (1 - 2 * this.backhand))
     _heel.addScaledVector(_flat, -this.stick!.blade)
     _heel.y = 0.012 + _offset.lift + windup * 1.05
+    const joy = this.joy < 0.002 ? 0 : this.joy
+    if (joy) {
+      // both hands lift the stick crosswise above the helmet
+      const bounce = Math.sin(this.pump * 8) * 0.05
+      _raised.copy(_chest).addScaledVector(_forward, 0.16).addScaledVector(_right, -0.44)
+      _raised.y += 0.5 + bounce
+      _top.lerp(_raised, joy)
+      _raised.addScaledVector(_right, 1.4)
+      _raised.y += 0.3
+      _heel.lerp(_raised, joy)
+      _flat.lerp(UP, joy).normalize()
+    }
     this.placeStick(this.stick!.hold)
 
     const { left, right } = this.body!.arms
     _pole.copy(_right).multiplyScalar(-1).addScaledVector(_forward, -0.35)
-    _pole.y = -0.55
+    _pole.y = -0.55 + joy * 0.4
     holdShaft(left, _top, _shaft, _pole)
     // lower hand slides up when the shaft swings out of reach
     const limit = (right.upperLength + right.lowerLength) * 1.04
     _side.setFromMatrixPosition(right.upper.matrixWorld)
-    let slide = 0.44
+    let slide = 0.44 + joy * 0.36
     do {
       _low.copy(_top).addScaledVector(_shaft, slide)
       slide -= 0.04

@@ -10,12 +10,24 @@ export interface Difficulty {
   aimError: number
   // shot charge cap
   maxCharge: number
+  // range forwards aim for, in metres from the middle of the net (posts at 0.915)
+  aimWidth: readonly [number, number]
+  keeper: KeeperSkill
+}
+
+export interface KeeperSkill {
+  // seconds from release until the goalie reacts
+  latency: number
+  // share of a visible wind-up he reads before the release
+  read: number
+  // how briskly he follows the puck between shots
+  tracking: number
 }
 
 export const DIFFICULTIES: Record<string, Difficulty> = {
-  easy: { reaction: 0.55, aimError: 0.16, maxCharge: 1 },
-  medium: { reaction: 0.35, aimError: 0.09, maxCharge: 1 },
-  hard: { reaction: 0.2, aimError: 0.04, maxCharge: 1 },
+  easy: { reaction: 0.55, aimError: 0.16, maxCharge: 1, aimWidth: [0.1, 0.6], keeper: { latency: 0.19, read: 0, tracking: 2 } },
+  medium: { reaction: 0.35, aimError: 0.09, maxCharge: 1, aimWidth: [0.25, 0.7], keeper: { latency: 0.16, read: 0.2, tracking: 3 } },
+  hard: { reaction: 0.2, aimError: 0.04, maxCharge: 1, aimWidth: [0.32, 0.7], keeper: { latency: 0.14, read: 0.2, tracking: 5 } },
 }
 
 export type CarrierAction =
@@ -60,8 +72,10 @@ export function decideCarrier(
   if (ax < GOAL.lineX - 0.65 && !isD && (pointBlank || (inSlot && (lateMargin < 0 || rand() < 0.8))) && ax > RINK.blueLineFromCenter - 2) {
     const err = (rand() * 2 - 1) * diff.aimError * distGoal
     const keeper = opponents.find(o => Math.abs(o.pos.x - goalX) < 1.6 && Math.abs(o.pos.z) < 1.2)
+    // the open side, but not always the very corner of it
+    const wide = diff.aimWidth[0] + rand() * (diff.aimWidth[1] - diff.aimWidth[0])
     const corner = keeper && Math.abs(keeper.pos.z) > 0.12
-      ? -Math.sign(keeper.pos.z) * 0.65 : rand() < 0.5 ? -0.6 : 0.6
+      ? -Math.sign(keeper.pos.z) * wide : rand() < 0.5 ? -wide : wide
     return {
       kind: 'shoot',
       tx: goalX,

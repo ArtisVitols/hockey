@@ -13,6 +13,8 @@ A 3D ice hockey game that runs in the browser. Three.js (WebGPU with WebGL2 fall
 - Regulation international (IIHF) rink — 61×30 m, rulebook ice markings, regulation goals and sticks
 - Full arena: white dasher boards with sponsor panels, puck scuffs and yellow kickplate; thousands of instanced fans in home/away ends who jump to their feet on goals; real CC0 PBR surface textures (rubber floor, concrete bowl, jersey weave, wood sticks)
 - Solid goal frames: skaters can't skate through the net, pucks only enter through the mouth, and a puck on top of the net is whistled dead
+- Penalties with a delayed call, a player in the box, power plays and a penalty-killing formation (Standard rules)
+- Slow-motion goal replays from two cameras, scorer and assist credit, team celebrations
 - 5v5 regulation, timed faceoffs, delayed offside, icing, one 3v3 sudden-death overtime and alternating shootout rounds
 - Wrist shots, charged slap shots, poke checks, body checks with knockdowns, dekes, pull-goalie
 - Blender-built skaters and goalies in full equipment, with club jerseys, names and numbers, and three levels of detail
@@ -90,7 +92,7 @@ Deployment: every push to `main` builds and publishes to GitHub Pages via `.gith
 
 ## Exhibition update
 
-Pick two different clubs from Glacier, Northbank, Aurora and Forge. Standard enforces offside and icing. Arcade skips those two whistles. Open Gameplay & audio to adjust master, crowd, music and effect volumes. Open Graphics settings, also in the pause menu, to choose the renderer and single effects or select Auto, Low, Medium or High quality. These settings and the matchup are saved in this browser.
+Pick two different clubs from Glacier, Northbank, Aurora and Forge. Standard enforces offside, icing and penalties. Arcade skips all three. A minor lasts a sixth of a period, 30 seconds in a three-minute period. Body checks away from the puck, hits from behind and stick checks close to a carrier's body risk a penalty. Any key, click or controller button skips a goal replay; the Goal replays switch turns them off. Open Gameplay & audio to adjust master, crowd, music and effect volumes. Open Graphics settings, also in the pause menu, to choose the renderer and single effects or select Auto, Low, Medium or High quality. These settings and the matchup are saved in this browser.
 
 - Tap F just before the puck drops for a better chance at the draw. Player two uses the pass button. Early taps use up the attempt.
 - R switches skaters without possession. Classic also supports S, and player two can use Y.
