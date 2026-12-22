@@ -54,6 +54,10 @@ export class PlayerVisual {
   private onPuck = 0
   private backhand = 0
   private headYaw = 0
+  // clip output of the bones that head tracking, IceContact and the arm solver
+  // overwrite. The mixer skips bones whose animated value did not change, so
+  // without restoring these a still clip would be corrected again every frame.
+  private solved: { bone: Object3D, clip: Quaternion }[] = []
   private sweater?: ReturnType<typeof sweater>
   private colors: KitColors
 
@@ -82,6 +86,10 @@ export class PlayerVisual {
     const clips = goalie ? buildGoalieClips(this.rig) : buildSkaterClips(this.rig)
     this.anim = new AnimController(root, clips)
     this.headBone = this.rig.bones.head?.bone ?? null
+    for (const key of ['head','armL','foreArmL','handL','armR','foreArmR','handR','footL','footR'] as const) {
+      const bone = this.rig.bones[key]?.bone
+      if (bone) this.solved.push({ bone, clip: bone.quaternion.clone() })
+    }
   }
 
   setClub(name: string, colors: KitColors) {
@@ -130,7 +138,9 @@ export class PlayerVisual {
       body.vel.z*Math.cos(body.heading)-body.vel.x*Math.sin(body.heading)
     const windup = windupAmount(this.charge)
     this.anim.setWindup(windup)
+    for (const { bone, clip } of this.solved) bone.quaternion.copy(clip)
     if (!NO_ANIM) this.anim.update(dt, speed, body.braking, body.motion, lateral)
+    for (const { bone, clip } of this.solved) clip.copy(bone.quaternion)
     // head tracks the puck (clamped yaw on top of the clip)
     if (this.headBone) {
       const dx = puckPos.x - _pos.x

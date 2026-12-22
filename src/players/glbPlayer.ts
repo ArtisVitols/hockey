@@ -117,6 +117,9 @@ export class IceContact {
   }
 
   apply(flatten: boolean) {
+    // start from the same height every frame so a paused pose is reproducible
+    this.root.position.y = 0
+    this.root.updateWorldMatrix(false, true)
     const height = (o: Object3D) => o.matrixWorld.elements[13]!
     if (flatten) {
       const support = Math.min(...this.skates.map(s => height(s.foot)))

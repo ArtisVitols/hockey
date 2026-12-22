@@ -14,7 +14,8 @@ try {
         for (const body of world.skaters) {
           const {group,anim} = visuals.get(body)
           group.traverse(node => pose.push(...node.matrixWorld.elements))
-          actions.push([anim.mixer.time,anim.shot.time,anim.shot.isRunning(),anim.fallTimer])
+          actions.push([anim.mixer.time,...Object.values(anim.shots).flatMap(shot=>[shot.time,shot.isRunning()]),
+            anim.stroke?.kind,anim.stroke?.time,anim.fallTimer,anim.kneelTimer])
           bodies.push([body.pos,body.vel,body.stunTimer,body.pokeCooldown,body.checkCooldown,body.dekeCooldown])
         }
         return {pose,actions,bodies,clock:window.__game.match(),elapsed:session.elapsed,

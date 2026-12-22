@@ -51,9 +51,22 @@ try{
         frames(45)
       }
       const recovery=frames(120)!==frames(12)
-      rows.push({rig:asset?'model':'fallback',goalie,states:stances.size,releases,recovery})
+      // with no time passing every bone, the stick and the body must hold still
+      player.anim.playShot('slap')
+      frames(8)
+      const still=()=>{
+        player.sync(body,1,0,body.pos)
+        player.group.updateMatrixWorld(true)
+        const m=[]
+        player.group.traverse(o=>m.push(...o.matrixWorld.elements))
+        return m
+      }
+      const first=still()
+      for(let i=0;i<200;i++) still()
+      const drift=Math.max(...still().map((n,i)=>Math.abs(n-first[i])))
+      rows.push({rig:asset?'model':'fallback',goalie,states:stances.size,releases,recovery,drift})
     }
     return rows
   })
-  for(const row of rows) check('skeleton motion',row.states===8 && row.releases.every(Boolean) && row.recovery,row)
+  for(const row of rows) check('skeleton motion',row.states===8 && row.releases.every(Boolean) && row.recovery && row.drift===0,row)
 } finally {await browser.close()}

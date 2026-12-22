@@ -12,7 +12,7 @@ This is a local development build. Public showcase qualification is open. The ho
 
 ## Technical changes
 
-The browser and simulation tests share a seeded 120 Hz session. Collision checks sweep the puck against players and goal hardware. Shot preparation can be interrupted. Match timing, input reset, skater switching, statistics, camera fit and render quality have dedicated checks. Both the mannequin and procedural rig use the same authored movement clips and generated sweaters. All new music and effects use Web Audio. No new external service or runtime dependency is required.
+The browser and simulation tests share a seeded 120 Hz session. Collision checks sweep the puck against players and goal hardware. Shot preparation can be interrupted. Match timing, input reset, skater switching, statistics, camera fit and render quality have dedicated checks. Both the Blender-built players and the procedural fallback use the same authored movement clips. All new music and effects use Web Audio. No new external service or runtime dependency is required.
 
 ## Known limitations
 
