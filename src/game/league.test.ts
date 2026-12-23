@@ -96,7 +96,7 @@ test('low shot meets extended butterfly pad', () => {
   w.onAction = action
   w.wristShot(shooter,GOAL.lineX,0.56)
   for(let i=0;i<40;i++) w.step(1/120)
-  expect(action).toHaveBeenCalledWith('Saves',1)
+  expect(action).toHaveBeenCalledWith('Saves',1,goalie)
 })
 
 test('coincident skaters separate without invalid velocities', () => {

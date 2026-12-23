@@ -221,7 +221,7 @@ export class TeamBrain {
         this.pokeTimers.set(s, pokeTimer)
         if (owner && this.challengeDelay <= 0 && pokeTimer <= 0 && Math.hypot(puck.pos.x - s.pos.x, puck.pos.z - s.pos.z) < 1.5) {
           this.pokeTimers.set(s, 1.2 + this.rand() * 0.8)
-          if (this.world.teamOf.get(owner) !== this.team && s.vel.length() > 5 && this.rand() < 0.32) {
+          if (this.world.teamOf.get(owner) !== this.team && s.vel.length() > 5 && this.rand() < 0.32 * (this.diff.hitting ?? 1)) {
             this.world.bodyCheck(s)
           } else this.world.pokeCheck(s)
         }

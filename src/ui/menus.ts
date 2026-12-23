@@ -173,6 +173,7 @@ export class Menu {
         <div class="menu-start">
           <button class="big" data-mode="1p">1 PLAYER</button>
           <button class="big" data-mode="2p">2 PLAYERS <small>(P2: gamepad)</small></button>
+          <button class="big" data-action="season">CUP &amp; SEASON</button>
           <button class="big ghost" data-mode="demo">WATCH AI DEMO</button>
         </div>
         <div class="fixture">
@@ -238,14 +239,14 @@ export class Menu {
       const mode = btn.getAttribute('data-mode') as GameMode | null
       if (mode) {
         this.hide()
-        this.onStart?.({
-          mode,
-          difficulty: this.difficulty,
-          periodSeconds: this.periodSeconds,
-          controls: this.controls,
-        })
+        this.onStart?.(this.result(mode))
       }
     })
+  }
+
+  // what is chosen right now, for a start from elsewhere
+  result(mode: GameMode): MenuResult {
+    return { mode, difficulty: this.difficulty, periodSeconds: this.periodSeconds, controls: this.controls }
   }
 
   show(): void {

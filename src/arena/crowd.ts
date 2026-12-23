@@ -11,6 +11,7 @@ import type { ArenaModels } from '../core/assets'
 import { surfaceTexture } from '../core/textures'
 import { RINK } from '../config'
 import { TEAMS } from '../game/teams'
+import { buildFanGear } from './fans'
 import { perimeterPoints } from '../physics/geometry'
 import { FLOOR, FRONT, layoutSeats, ROW_RISE, ROW_STEP, rowDistance, rowHeight, ROWS, type Place } from './seating'
 
@@ -26,6 +27,10 @@ export interface Crowd {
   setDensity(fraction: number): void
   // 0 = seated, 1 = on their feet; fans of the other club stay down
   setExcitement(level: number, team?: 0 | 1): void
+  // flags and camera flashes
+  setExtras(on: boolean): void
+  // share of the cameras that keep flashing, 0..1
+  setFlashes(level: number): void
 }
 
 const neutrals = [0x2c3444, 0x3d3d44, 0x5a5f6a, 0xb8bcc4, 0x1a1c22, 0x6b4a3a, 0x37415a, 0x74302e, 0x3e5a48, 0x8a7f6a]
@@ -47,8 +52,15 @@ export function buildCrowd(models: ArenaModels | null, ribbon: { map: Texture, s
   const target = [0, 0]
   let last = 0
   const clubs = [uniform(new Color()), uniform(new Color())]
-  const refreshClubs = () => clubs.forEach((c, i) => c.value.setHex(TEAMS[i]!.colors.jersey))
+  const accents = [uniform(new Color()), uniform(new Color())]
+  const refreshClubs = () => clubs.forEach((c, i) => {
+    c.value.setHex(TEAMS[i]!.colors.jersey)
+    accents[i]!.value.setHex(TEAMS[i]!.colors.accent)
+  })
   refreshClubs()
+  const gear = buildFanGear(seats, time, cheer, clubs, accents)
+  group.add(gear.group)
+  let flashes = 0
 
   const crowds: { geometry: InstancedBufferGeometry, people: number }[] = []
   if (models) {
@@ -100,12 +112,15 @@ export function buildCrowd(models: ArenaModels | null, ribbon: { map: Texture, s
       last = seconds
       time.value = seconds
       cheer.forEach((c, i) => { c.value += (target[i]! - c.value) * (1 - Math.exp(-5 * dt)) })
+      gear.flash.value += (flashes - gear.flash.value) * (1 - Math.exp(-3 * dt))
     },
     setExcitement(level, team) {
       const amount = Math.max(0, Math.min(1, level))
       target[0] = team === 1 ? amount * 0.12 : amount
       target[1] = team === 0 ? amount * 0.12 : amount
     },
+    setExtras(on) { gear.group.visible = on },
+    setFlashes(level) { flashes = level },
   }
 }
 

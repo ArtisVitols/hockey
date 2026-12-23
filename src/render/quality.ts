@@ -11,14 +11,15 @@ export interface Profile {
   scale: number       // render resolution, limited by the display's pixel ratio
   sharp: number       // extra resolution on top of that, 1 = none
   detail: number      // how much further away detailed players are drawn
+  effects: boolean    // light shows, flags, camera flashes and shaking glass
 }
 
 export const profiles = {
-  Low: { shadow:512, reflection:0.22, fans:0.45, spray:0.25, marks:2048, bloom:false, ao:false, aoScale:0.5, aa:'msaa', scale:0.75, sharp:1, detail:1 },
-  Medium: { shadow:1024, reflection:0.35, fans:0.75, spray:0.5, marks:2048, bloom:true, ao:false, aoScale:0.5, aa:'msaa', scale:1, sharp:1, detail:1 },
-  High: { shadow:2048, reflection:0.5, fans:1, spray:1, marks:4096, bloom:true, ao:true, aoScale:0.5, aa:'msaa', scale:1.5, sharp:1, detail:1 },
+  Low: { shadow:512, reflection:0.22, fans:0.45, spray:0.25, marks:2048, bloom:false, ao:false, aoScale:0.5, aa:'msaa', scale:0.75, sharp:1, detail:1, effects:false },
+  Medium: { shadow:1024, reflection:0.35, fans:0.75, spray:0.5, marks:2048, bloom:true, ao:false, aoScale:0.5, aa:'msaa', scale:1, sharp:1, detail:1, effects:true },
+  High: { shadow:2048, reflection:0.5, fans:1, spray:1, marks:4096, bloom:true, ao:true, aoScale:0.5, aa:'msaa', scale:1.5, sharp:1, detail:1, effects:true },
   // only by choice: Auto stops at High
-  Ultra: { shadow:4096, reflection:0.75, fans:1, spray:1, marks:4096, bloom:true, ao:true, aoScale:1, aa:'msaa', scale:1.5, sharp:1.25, detail:2 },
+  Ultra: { shadow:4096, reflection:0.75, fans:1, spray:1, marks:4096, bloom:true, ao:true, aoScale:1, aa:'msaa', scale:1.5, sharp:1.25, detail:2, effects:true },
 } satisfies Record<string, Profile>
 export type Level=keyof typeof profiles
 

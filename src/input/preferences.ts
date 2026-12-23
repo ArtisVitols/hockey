@@ -21,6 +21,9 @@ export const preferences={
   sensitivity:numeric('hockey.sensitivity',1,0.5,2),
   contrast:globalThis.localStorage?.getItem('hockey.contrast')==='true',
   replays:globalThis.localStorage?.getItem('hockey.replays')!=='false',
+  rumble:globalThis.localStorage?.getItem('hockey.rumble')!=='false',
+  intro:globalThis.localStorage?.getItem('hockey.intro')!=='false',
+  commentary:globalThis.localStorage?.getItem('hockey.commentary')!=='false',
   reduced:globalThis.localStorage?.getItem('hockey.reduced')==='true',
 }
 try {

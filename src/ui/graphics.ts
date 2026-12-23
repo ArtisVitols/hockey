@@ -6,7 +6,7 @@ import { startSpeedTest } from './speedTest'
 const LEVELS = ['Auto', 'Low', 'Medium', 'High', 'Ultra']
 const LABELS: Record<Option, string> = {
   renderer: 'Renderer', resolution: 'Resolution', aa: 'Anti-aliasing', shadows: 'Shadows', reflections: 'Ice reflections',
-  ao: 'Ambient occlusion', bloom: 'Light glow', ice: 'Ice marks and snow', crowd: 'Crowd', officials: 'Referees on ice', display: 'Performance display',
+  ao: 'Ambient occlusion', bloom: 'Light glow', ice: 'Ice marks and snow', crowd: 'Crowd', effects: 'Arena show effects', officials: 'Referees on ice', display: 'Performance display',
 }
 
 export function savedQuality(): string {

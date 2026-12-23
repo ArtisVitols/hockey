@@ -12,9 +12,9 @@ try {
     const game = window.__game
     const home = document.querySelector('[aria-label=Home]')
     const away = document.querySelector('[aria-label=Away]')
-    const uniforms = ['#0a3a7c','#b01020','#008661','#ffaa18']
+    const uniforms = ['#0a3a7c','#b01020','#008661','#ffaa18','#1b1f27','#f1f4f7','#5a2d82','#e8541e']
     let pairings=0
-    for (let a=0;a<4;a++) for(let b=0;b<4;b++) {
+    for (let a=0;a<8;a++) for(let b=0;b<8;b++) {
       if (a===b) continue
       for(const [select,index] of [[home,a],[away,b]]) {
         select.selectedIndex=index
@@ -60,7 +60,7 @@ try {
     return {clock, final, match:game.match(),pairings,stats,score}
   })
   console.log(result,errors)
-  assert.equal(result.pairings,12)
+  assert.equal(result.pairings,56)
   assert.deepEqual(result.stats.Goals,result.score)
   for(const team of [0,1]){
     let sum=0

@@ -393,6 +393,32 @@
       }
       @media(max-width:600px){ #scoreboard {gap:6px; font-size:13px; padding:6px} }
       @media(max-width:720px) { #backend-badge { display:none } }
+      #lineup {
+        position:fixed; right:max(24px,4vw); bottom:max(24px,7vh); z-index:15; pointer-events:none; width:min(300px,70vw);
+        padding:14px 18px; border-radius:6px; background:#07162be0; color:#e8f1fa; border-left:8px solid var(--shirt); box-shadow:inset 3px 0 0 var(--stripe);
+      }
+      #lineup[hidden], .scene #scoreboard, .scene #charge { display:none }
+      #lineup.left { right:auto; left:max(24px,4vw); bottom:max(84px,14vh) }
+      #lineup small { color:#78f3dc; letter-spacing:2px; font-weight:700 }
+      #lineup h2 { margin:2px 0 0; font-size:28px; font-style:italic; letter-spacing:2px }
+      #lineup p { margin:0 0 8px; opacity:0.75; font-size:13px }
+      #lineup div { display:flex; gap:10px; padding:3px 0; font-size:16px; border-top:1px solid #ffffff1c }
+      #lineup b { width:28px; text-align:right; color:#ffd166 }
+      #lineup span { flex:1; font-weight:700 }
+      #lineup i { opacity:0.65; font-style:normal }
+      .stars { display:flex; gap:10px; justify-content:center; margin:14px 0 }
+      .stars div { flex:1; display:flex; flex-direction:column; gap:2px; padding:10px 6px; background:#ffffff10; border-radius:6px; font-size:13px }
+      .stars b { color:#ffd166; font-size:18px } .stars strong { font-size:16px } .stars small { opacity:0.65 }
+      .season-card { width:min(620px,96vw) }
+      .season-card h2 { margin:8px 0 } .season-card h3 { margin:18px 0 6px; font-size:13px; letter-spacing:2px; color:#78f3dc }
+      .season-card table { width:100%; border-collapse:collapse; margin-top:12px; font-size:14px; font-variant-numeric:tabular-nums }
+      .season-card th { font-weight:400; opacity:0.6; font-size:12px } .season-card td { padding:5px 4px; border-top:1px solid #ffffff18 }
+      .season-card th:nth-child(2), .season-card td:nth-child(2) { text-align:left }
+      .season-card .cut td { border-bottom:2px dashed #78f3dc80 }
+      .tie { display:flex; align-items:center; justify-content:center; gap:10px; padding:5px 0; font-size:15px } .tie b { min-width:64px }
+      .own { color:#ffd166; font-weight:700 }
+      .dot { display:inline-block; width:12px; height:12px; border-radius:50%; border:2px solid; margin-right:7px; vertical-align:-2px; flex:none }
+      @media(max-width:520px){ .stars { flex-direction:column } .season-card table { font-size:12px } }
       :focus-visible { outline:3px solid #ffc456; outline-offset:3px }
     </style>
   </head>
@@ -408,7 +434,7 @@
     </div>
     <div id="hud-banner">GOAL!</div>
     <div id="hud-detail"></div>
-    <div id="replay-tag" hidden><b>REPLAY</b><span>Press any key to skip</span></div>
+    <div id="replay-tag" hidden><b>REPLAY</b><span id="replay-note">Press any key to skip</span></div>
     <div id="charge"><div id="charge-fill"></div></div>
     <div id="loading">BUILDING THE RINK…</div>
     <script type="module" src="/src/main.ts"></script>

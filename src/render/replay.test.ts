@@ -71,3 +71,26 @@ test('the director shows two looks, ends, restores the camera and leaves the mat
   expect(resets).toBe(3)
   expect(JSON.stringify([g.world.puck.pos, g.world.skaters.map(b => b.pos), g.world.random.state, g.match.clock])).toBe(before)
 })
+
+test('a kept goal plays back the same after the match has moved on', () => {
+  const { g, bodies, recorder } = recorded(12)
+  recorder.act(bodies[1]!, () => {})
+  recorder.mark()
+  for (let i = 0; i < 100; i++) { g.step(STEP); recorder.record(STEP, g.world) }
+  const watch = (r: ReplayRecorder) => {
+    expect(r.cue()).toBe(true)
+    const seen: number[] = []
+    while (!r.done) {
+      seen.push(r.time, r.owner, r.puck.x, r.stand[3]!.pos.x, r.stand[3]!.heading)
+      r.step(0.05, body => seen.push(body))
+    }
+    return seen
+  }
+  const clip = recorder.keep()!
+  const before = watch(recorder)
+  recorder.clear()
+  for (let i = 0; i < 2000; i++) { g.step(STEP); recorder.record(STEP, g.world) }
+  const after = watch(clip)
+  expect(after).toHaveLength(before.length)
+  after.forEach((v, i) => expect(v).toBeCloseTo(before[i]!, 4))
+})

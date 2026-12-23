@@ -100,8 +100,8 @@ export class PlayerVisual {
     }
   }
 
-  setClub(name: string, colors: KitColors) {
-    if (this.body) this.body.kit.paint(name, colors)
+  setClub(name: string, colors: KitColors, person?: string) {
+    if (this.body) this.body.kit.paint(name, colors, person)
     else {
       this.sweater?.(name, colors)
       // procedural materials are identified by the colour they carry

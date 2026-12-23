@@ -123,7 +123,7 @@ function paintStripes(ctx: CanvasRenderingContext2D, number: number, referee: bo
   ctx.fillText(String(number), width / 2, panel + 0.29 * scale)
 }
 
-function paintJersey(ctx: CanvasRenderingContext2D, name: string, colors: KitColors, number: number, goalie: boolean) {
+function paintJersey(ctx: CanvasRenderingContext2D, name: string, person: string, colors: KitColors, number: number, goalie: boolean) {
   const { width, scale } = JERSEY
   const panel = JERSEY.height / 2
   const light = luminance(colors.jersey) > 0.42
@@ -181,7 +181,7 @@ function paintJersey(ctx: CanvasRenderingContext2D, name: string, colors: KitCol
       ctx.fillText(value, X(x), Y(z), max * scale)
     }
     if (back) {
-      text(name, 0, 1.415, 0.062, 0.34)
+      text(person, 0, 1.415, 0.062, 0.34)
       text(String(number), 0, 1.235, 0.27, 0.36)
     } else {
       // club shield
@@ -210,7 +210,8 @@ let glass: MeshPhysicalMaterial | undefined
 
 export interface Kit {
   materials: { kit: MeshStandardMaterial, jersey: MeshStandardMaterial, glass: MeshPhysicalMaterial }
-  paint(name: string, colors: KitColors): void
+  // `person` goes on the back, the club's initial on the front
+  paint(name: string, colors: KitColors, person?: string): void
 }
 
 export type Official = 'referee' | 'linesman'
@@ -233,10 +234,10 @@ export function createKit(number: number, goalie: boolean, official?: Official):
   glass ??= new MeshPhysicalMaterial({ color: 0xcfe2ee, transparent: true, opacity: 0.2, roughness: 0.04, depthWrite: false })
   return {
     materials: { kit, jersey, glass },
-    paint(name, colors) {
+    paint(name, colors, person = name) {
       paintPalette(palette.ctx, colors, number)
       if (official) paintStripes(cloth.ctx, number, official === 'referee')
-      else paintJersey(cloth.ctx, name, colors, number, goalie)
+      else paintJersey(cloth.ctx, name, person.toUpperCase(), colors, number, goalie)
       palette.texture.needsUpdate = cloth.texture.needsUpdate = true
     },
   }

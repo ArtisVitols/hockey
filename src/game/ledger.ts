@@ -1,9 +1,13 @@
 import type { HockeyAction } from '../physics/world'
+import type { SkaterBody } from '../physics/skaterBody'
 
 type Team = 0 | 1
 export type Outcome = HockeyAction | 'Goals' | 'Faceoffs' | 'Own goals' | 'Penalties' | 'Power play goals'
 type Pair = [number, number]
 function pair(): Pair { return [0,0] }
+
+export interface PersonStats { team: Team, goals: number, assists: number, shots: number, hits: number, saves: number, conceded: number }
+const personal = { Shots: 'shots', Hits: 'hits', Saves: 'saves' } as const
 
 export class MatchLedger {
   readonly totals = {
@@ -14,15 +18,30 @@ export class MatchLedger {
   }
   readonly periods: Pair[] = []
   awaitingDraw = false
+  readonly people = new Map<SkaterBody, PersonStats>()
+
+  person(body: SkaterBody, team: Team) {
+    let row = this.people.get(body)
+    if (!row) this.people.set(body, row = { team, goals: 0, assists: 0, shots: 0, hits: 0, saves: 0, conceded: 0 })
+    return row
+  }
+
+  points(team: Team, keeper: SkaterBody, scorer?: SkaterBody, assist?: SkaterBody) {
+    if (scorer) this.person(scorer, team).goals++
+    if (assist) this.person(assist, team).assists++
+    this.person(keeper, team ? 0 : 1).conceded++
+  }
 
   reset() {
+    this.people.clear()
     this.awaitingDraw = false
     this.periods.length = 0
     for (const row of Object.values(this.totals)) row.fill(0)
   }
 
-  record(event: Outcome, team: Team) {
+  record(event: Outcome, team: Team, body?: SkaterBody) {
     this.totals[event][team]++
+    if (body && event in personal) this.person(body, team)[personal[event as keyof typeof personal]]++
   }
 
   goal(team: Team, period: number, lastControl: Team | null) {

@@ -22,7 +22,7 @@ import { RINK } from '../config'
 // reflect in the ice), one shadow-casting key light, emissive fixture meshes.
 // `envWidth` sets the size of the reflected environment. Filtering the full map
 // takes seconds on a software renderer, so functional tests pass a small one.
-export function setupLighting(scene: Scene, envWidth = 1024): DirectionalLight {
+export function setupLighting(scene: Scene, envWidth = 1024): { key: DirectionalLight, dim: (key: DirectionalLight, amount: number) => void } {
   const env = makeArenaEnvironment(envWidth)
   scene.environment = env
   scene.environmentIntensity = 0.36
@@ -42,16 +42,27 @@ export function setupLighting(scene: Scene, envWidth = 1024): DirectionalLight {
   scene.add(key)
 
   // bright ground colour: white ice bounces light onto faces, jerseys and pads
-  scene.add(new HemisphereLight(0xdfe8f5, 0xb9c6d2, 0.75))
+  const sky = new HemisphereLight(0xdfe8f5, 0xb9c6d2, 0.75)
+  scene.add(sky)
 
-  scene.add(buildLightFixtures())
-  return key
+  const fixtures = buildLightFixtures()
+  scene.add(fixtures.group)
+  // turn the house lights down, 0 = normal play. Only numbers change, so no
+  // shader is rebuilt. The key light is passed in because it can be replaced.
+  const dim = (light: DirectionalLight, amount: number) => {
+    const left = 1 - amount
+    light.intensity = 1.4 * left
+    sky.intensity = 0.75 * left
+    scene.environmentIntensity = 0.36 * left
+    fixtures.lamps.emissiveIntensity = 6 * (1 - amount * 0.92)
+  }
+  return { key, dim }
 }
 
 // Emissive light-bank meshes above the rink — their glow is what the planar
 // reflection shows streaking across the ice. NHL ceilings are dense with
 // light banks, so build a full truss grid.
-function buildLightFixtures(): Group {
+function buildLightFixtures(): { group: Group, lamps: MeshStandardMaterial } {
   const group = new Group()
   const bankGeo = new BoxGeometry(3.6, 0.22, 1.5)
   const bankMat = new MeshStandardMaterial({
@@ -71,7 +82,7 @@ function buildLightFixtures(): Group {
     banks.setMatrixAt(row * BANK_X.length + i, at.makeTranslation(x, BANK_Y, z))))
   group.add(trusses, banks)
 
-  return group
+  return { group, lamps: bankMat }
 }
 
 // Light banks: the visible fixtures and the environment map share these, so

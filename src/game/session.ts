@@ -8,6 +8,7 @@ import { GoalieBrain } from '../ai/goalieBrain'
 import type { Difficulty } from '../ai/skaterBrain'
 import type { SkaterBody } from '../physics/skaterBody'
 import { lineRoles, SKATER_ROLES } from './teams'
+import { NEUTRAL, styled, type Style } from './clubs'
 import { steerToward, stop } from '../ai/steering'
 
 export class GameSession {
@@ -18,6 +19,8 @@ export class GameSession {
   // skaters each team would use without penalties
   private readonly lines: [SkaterBody[], SkaterBody[]]
   elapsed = 0
+  private styles: [Style, Style] = [NEUTRAL, NEUTRAL]
+  private difficulty!: Difficulty
   paused = false
   readonly world: World
   readonly match: Match
@@ -76,10 +79,19 @@ export class GameSession {
   }
 
   setDifficulty(diff: Difficulty) {
+    this.difficulty = diff
     for (const t of [0,1] as const) {
-      this.brains[t].diff = diff
-      this.keepers[t].skill = diff.keeper
+      const own = styled(diff, this.styles[t])
+      this.brains[t].diff = own
+      this.keepers[t].skill = own.keeper
     }
+  }
+
+  // Playing styles of the two clubs. Skating speed also counts for people.
+  setStyles(home: Style, away: Style) {
+    this.styles = [home, away]
+    for (const [body, team] of this.world.teamOf) body.pace = this.styles[team].pace
+    this.setDifficulty(this.difficulty)
   }
 
   boxed(body: SkaterBody) {

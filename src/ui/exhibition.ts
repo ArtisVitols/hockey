@@ -1,19 +1,16 @@
 import { dismiss } from './navigation'
 import { volume } from '../audio/sound'
-import { TEAMS } from '../game/teams'
+import { clubs } from '../game/clubs'
 
-export const clubs = [
-  ...TEAMS.map(t => ({ name: t.name, ...t.colors })),
-  { name: 'AURORA', jersey: 0x008661, pants: 0x092922, accent: 0x89ffce },
-  { name: 'FORGE', jersey: 0xffaa18, pants: 0x201735, accent: 0x532584 },
-]
+export { clubs }
 
 export function exhibition(mix: () => void) {
   const panel = document.createElement('section')
-  const options = clubs.map(c => '<option>' + c.name + '</option>').join('')
+  const options = clubs.map(c => `<option title="${c.style.label}">${c.name}</option>`).join('')
   panel.innerHTML = `<div class="fixture"><select aria-label="Home">${options}</select>
     VS <select aria-label="Away">${options}</select>
     <select aria-label="Rules"><option>Standard</option><option>Arcade</option></select></div>
+    <p class="menu-help club-styles"></p>
     <button data-action="graphics">GRAPHICS SETTINGS</button>
     <details><summary>Gameplay &amp; audio</summary></details>`
   document.querySelector('#menu h1')!.after(panel)
@@ -31,6 +28,7 @@ export function exhibition(mix: () => void) {
       preview.setAttribute('aria-label',club.name+' uniform')
       preview.setAttribute('style',`--shirt:${hex(club.jersey)};--stripe:${hex(club.accent)};--pants:${hex(club.pants)}`)
     }
+    panel.querySelector('.club-styles')!.textContent = `${clubs[home.selectedIndex]!.style.label} against ${clubs[away.selectedIndex]!.style.label.toLowerCase()}`
   }
   for (const select of [home, away, rules]) {
     const key = 'hockey.' + select.ariaLabel
@@ -48,7 +46,7 @@ export function exhibition(mix: () => void) {
   }
   if (home.value === away.value) away.selectedIndex = (home.selectedIndex+1)%clubs.length
   updatePreview()
-  for (const name of ['Master', 'Effects', 'Crowd', 'Music']) {
+  for (const name of ['Master', 'Effects', 'Crowd', 'Music', 'Commentary']) {
     const label = document.createElement('label')
     label.textContent = name
     const slider = document.createElement('input')
@@ -72,21 +70,36 @@ export function exhibition(mix: () => void) {
   return { home, away, rules, assist }
 }
 
-export function results(names: string[], score: number[], stats: Record<string, number[]>,
-  restart: () => void, exit: () => void) {
+export interface ResultActions {
+  // label of the main button and what it does
+  next: [label: string, action: () => void]
+  exit(): void
+  // plays the best goals and calls back when they are over
+  reel?: (done: () => void) => void
+}
+
+export function results(names: string[], score: number[], stats: Record<string, number[]>, stars: { name: string, club: string, line: string }[], actions: ResultActions) {
   const card = document.createElement('dialog')
   card.className = 'menu-card'
   card.innerHTML = `<h1>FINAL</h1><h2>${names[0]} · ${score.join(' – ')} · ${names[1]}</h2>
     <p>${names[score[0]! > score[1]! ? 0 : 1]} WINS${stats.Shootout ? ' · SHOOTOUT' : ''}</p>
-    ${Object.entries(stats).map(([name, values]) => `<div class="fixture"><b>${Math.round(values[0]!)}</b>${name}<b>${Math.round(values[1]!)}</b></div>`).join('')}
-    <button class="big">REMATCH</button> <button>MAIN MENU</button>`
+    ${stars.length ? `<div class="stars">${stars.map((s, i) => `<div><b>${'★'.repeat(i + 1)}</b><strong>${s.name}</strong><small>${s.club}</small><span>${s.line}</span></div>`).join('')}</div>` : ''}
+    <div class="menu-row"><button class="big">${actions.next[0]}</button>${actions.reel ? '<button data-reel>BEST GOALS</button>' : ''}<button data-exit>MAIN MENU</button></div>
+    ${Object.entries(stats).map(([name, values]) => `<div class="fixture"><b>${Math.round(values[0]!)}</b>${name}<b>${Math.round(values[1]!)}</b></div>`).join('')}`
   card.oncancel = e => e.preventDefault()
   card.onclick = e => {
     if (!(e.target instanceof HTMLButtonElement)) return
+    if (e.target.hasAttribute('data-reel')) {
+      card.close()
+      actions.reel!(() => { if (card.isConnected) card.showModal() })
+      return
+    }
     dismiss(card)
-    if (e.target.classList.contains('big')) restart()
-    else exit()
+    if (e.target.classList.contains('big')) actions.next[1]()
+    else actions.exit()
   }
   document.body.append(card)
   card.showModal()
+  card.scrollTop = 0
+  return card
 }

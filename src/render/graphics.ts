@@ -12,6 +12,7 @@ export const choices = {
   bloom: ['Preset', 'Off', 'On'],
   ice: ['Preset', 'Low', 'Medium', 'High'],
   crowd: ['Preset', 'Low', 'Medium', 'High'],
+  effects: ['Preset', 'Off', 'On'],
   officials: ['On', 'Off'],
   display: ['FPS', 'Off', 'Detailed'],
 } as const
@@ -58,6 +59,7 @@ export function resolveProfile(preset: Profile, g: Graphics, pixelRatio: number)
     aoScale: preset.aoScale,
     sharp: preset.sharp,
     detail: preset.detail,
+    effects: pick(g.effects, { Off: false, On: true }, preset.effects),
     bloom: pick(g.bloom, { Off: false, On: true }, preset.bloom),
     marks: pick(g.ice, { Low: 2048, Medium: 2048, High: 4096 }, preset.marks),
     spray: pick(g.ice, { Low: 0.25, Medium: 0.5, High: 1 }, preset.spray),

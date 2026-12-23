@@ -33,13 +33,13 @@ export class World {
   lastSave?: SaveRegion
   readonly drop = new Map<SkaterBody,number>()
   readonly pads = new Set<SkaterBody>()
-  onStatistic?: (action: HockeyAction, team: 0 | 1) => void
+  onStatistic?: (action: HockeyAction, team: 0 | 1, body?: SkaterBody) => void
   onRelease?: (body:SkaterBody,kind:ShotKind|'pass')=>void
   onReceive?: (body:SkaterBody)=>void
   onPoke?: (body:SkaterBody)=>void
   onCheck?: (checker: SkaterBody) => void
   onStumble?: (victim: SkaterBody) => void
-  onAction?: (action: HockeyAction, team: 0 | 1) => void
+  onAction?: (action: HockeyAction, team: 0 | 1, body: SkaterBody) => void
   onFoul?: (foul: Foul, offender: SkaterBody) => void
   // latest players in control, oldest first, for goal and assist credit
   readonly touches: SkaterBody[] = []
@@ -62,8 +62,8 @@ export class World {
       this.deflected = false
     }
     if (team !== undefined) {
-      this.onStatistic?.(kind, team)
-      this.onAction?.(kind, team)
+      this.onStatistic?.(kind, team, body)
+      this.onAction?.(kind, team, body)
     }
   }
   readonly puck = new Puck()

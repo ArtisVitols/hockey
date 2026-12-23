@@ -166,7 +166,7 @@ test('goalie skill rises with difficulty and follows a change of level', () => {
   const { easy, medium, hard } = DIFFICULTIES
   expect(g.keepers.map(k => k.skill)).toEqual([easy!.keeper, easy!.keeper])
   g.setDifficulty(hard!)
-  expect(g.keepers[1].skill).toBe(hard!.keeper)
+  expect(g.keepers[1].skill).toEqual(hard!.keeper)
   expect(easy!.keeper.latency).toBeGreaterThan(medium!.keeper.latency)
   expect(medium!.keeper.latency).toBeGreaterThan(hard!.keeper.latency)
 })

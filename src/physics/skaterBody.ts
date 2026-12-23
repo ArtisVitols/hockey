@@ -22,6 +22,8 @@ export class SkaterBody {
   readonly prevPos = new Vector3()
   readonly vel = new Vector3()
   heading = 0
+  // skating speed of this player, 1 = average
+  pace = 1
   stickOffset = 0
   get stickHeading() { return this.heading + this.stickOffset }
   motion: Motion = 'glide'
@@ -74,7 +76,7 @@ export class SkaterBody {
         (intent.moveX * Math.cos(facing) + intent.moveZ * Math.sin(facing)) / pressure
       this.motion = alignment < -0.5 ? 'backskate' : alignment < 0.5 ? 'shuffle' :
         intent.sprint ? 'sprint' : 'stride'
-      const targetSpeed = pressure * (this.motion === 'backskate' ? 5.8 :
+      const targetSpeed = pressure * this.pace * (this.motion === 'backskate' ? 5.8 :
         this.motion === 'shuffle' ? 5 : intent.sprint ? SPRINT_SPEED : MAX_SPEED)
       const desiredAngle = Math.atan2(intent.moveZ, intent.moveX)
 

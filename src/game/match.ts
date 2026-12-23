@@ -90,8 +90,8 @@ export class Match {
   ) {
     this.clock = options.periodSeconds
     this.rules = new Rules(world, teamSkaters, (t) => this.attackDirOf(t))
-    world.onStatistic = (kind, team) => {
-      if (this.phase === 'play' && !this.shootout) this.ledger.record(kind, team)
+    world.onStatistic = (kind, team, body) => {
+      if (this.phase === 'play' && !this.shootout) this.ledger.record(kind, team, body)
     }
     world.onGoal = (e) => {
       if (this.phase !== 'play') return
@@ -115,6 +115,7 @@ export class Match {
       this.delayed = null // the goal stands in for a signalled penalty
       const credit = this.credit(scoring)
       this.scorer = credit.scorer ?? null
+      this.ledger.points(scoring, this.goalies[1 - scoring as 0 | 1], credit.scorer, credit.assist)
       this.phase = 'goal'
       this.timer = 3
       this.onEvent?.({ type: 'goal', scoringTeam: scoring, powerPlay, ...credit })

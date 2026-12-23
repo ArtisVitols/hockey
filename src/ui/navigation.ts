@@ -9,18 +9,19 @@ export function dismiss(dialog:HTMLDialogElement) {
   dialog.remove()
 }
 
-export function confirmChange(action:string,accept:()=>void) {
+export function confirmChange(action:string,accept:()=>void,detail='Current match progress will be lost.',keep='KEEP PLAYING',refuse?:()=>void) {
   if(document.querySelector('dialog[open]')) return
   const dialog=document.createElement('dialog')
   dialog.className='menu-card'
-  dialog.innerHTML=`<h2>${action}?</h2><p>Current match progress will be lost.</p>
-    <button autofocus data-cancel>KEEP PLAYING</button> <button data-confirm>${action}</button>`
+  dialog.innerHTML=`<h2>${action}?</h2><p>${detail}</p>
+    <button autofocus data-cancel>${keep}</button> <button data-confirm>${action}</button>`
   dialog.onclick=e=>{
     if(!(e.target instanceof HTMLButtonElement)) return
     dismiss(dialog)
     if(e.target.hasAttribute('data-confirm')) accept()
+    else refuse?.()
   }
-  dialog.oncancel=()=>dismiss(dialog)
+  dialog.oncancel=()=>{ dismiss(dialog); refuse?.() }
   document.body.append(dialog)
   dialog.showModal()
 }
@@ -55,12 +56,13 @@ function overlayKeys(event:KeyboardEvent) {
 export function settings() {
   document.addEventListener('keydown',overlayKeys)
   const panel=document.querySelector('#menu details')!
-  for(const key of ['deadzone','sensitivity','contrast','reduced','replays'] as const) {
+  for(const key of ['deadzone','sensitivity','rumble','contrast','reduced','intro','replays','commentary'] as const) {
     const label=document.createElement('label')
-    label.textContent={deadzone:'Stick dead zone',sensitivity:'Stick sensitivity',contrast:'High contrast puck',reduced:'Reduced motion',replays:'Goal replays'}[key]
+    label.textContent={deadzone:'Stick dead zone',sensitivity:'Stick sensitivity',contrast:'High contrast puck',reduced:'Reduced motion',replays:'Goal replays',
+      rumble:'Controller vibration',intro:'Show before the match',commentary:'Commentator'}[key]
     const input=document.createElement('input')
     input.id=key
-    if(key==='contrast'||key==='reduced'||key==='replays'){
+    if(key!=='deadzone'&&key!=='sensitivity'){
       input.type='checkbox'
       input.checked=preferences[key]
       input.onchange=()=>{

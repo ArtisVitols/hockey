@@ -18,7 +18,6 @@ const SLOW = 0.35
 type Play = (anim?: AnimController) => void
 interface Act { at: number, body: number, play: Play }
 
-const mod = (n: number) => ((n % FRAMES) + FRAMES) % FRAMES
 const turn = (a: number, b: number, t: number) => a + Math.atan2(Math.sin(b - a), Math.cos(b - a)) * t
 
 // Remembers the last seconds of play as poses and animation triggers. Playing
@@ -27,8 +26,8 @@ export class ReplayRecorder {
   readonly stand: SkaterBody[]
   readonly puck = new Vector3()
   private readonly data: Float32Array
-  private readonly puckData = new Float32Array(FRAMES * 3)
-  private readonly owners = new Int8Array(FRAMES)
+  private readonly puckData: Float32Array
+  private readonly owners: Int8Array
   private acts: Act[] = []
   private count = 0 // frames written since the last clear
   private clock = 0
@@ -40,10 +39,32 @@ export class ReplayRecorder {
   owner = -1
 
   // `always` are shown in every frame: officials are not part of the world
-  constructor(private readonly bodies: readonly SkaterBody[], private readonly always: readonly SkaterBody[] = []) {
+  constructor(private readonly bodies: readonly SkaterBody[], private readonly always: readonly SkaterBody[] = [], private readonly size = FRAMES) {
     this.stand = bodies.map(() => new SkaterBody())
-    this.data = new Float32Array(FRAMES * bodies.length * FIELDS)
+    this.data = new Float32Array(size * bodies.length * FIELDS)
+    this.puckData = new Float32Array(size * 3)
+    this.owners = new Int8Array(size)
   }
+
+  // A copy of the marked goal that outlives the running recording.
+  keep(): ReplayRecorder | null {
+    if (!this.cue()) return null
+    const { from, to } = this
+    const clip = new ReplayRecorder(this.bodies, this.always, to - from + 1)
+    const row = this.bodies.length * FIELDS
+    for (let i = 0; i < clip.size; i++) {
+      const slot = this.slot(from + i)
+      clip.data.set(this.data.subarray(slot * row, (slot + 1) * row), i * row)
+      clip.puckData.set(this.puckData.subarray(slot * 3, slot * 3 + 3), i * 3)
+      clip.owners[i] = this.owners[slot]!
+    }
+    clip.acts = this.acts.filter(a => a.at >= from && a.at <= to).map(a => ({ ...a, at: a.at - from }))
+    clip.count = clip.size
+    clip.goalFrame = this.goalFrame - from
+    return clip
+  }
+
+  private slot(n: number) { return ((n % this.size) + this.size) % this.size }
 
   clear() {
     this.count = this.clock = 0
@@ -70,7 +91,7 @@ export class ReplayRecorder {
     world.puck.pos.toArray(this.puckData, slot * 3)
     this.owners[slot] = world.possession.owner ? this.bodies.indexOf(world.possession.owner) : -1
     this.count++
-    while (this.acts.length && this.acts[0]!.at < this.count - FRAMES) this.acts.shift()
+    while (this.acts.length && this.acts[0]!.at < this.count - this.size) this.acts.shift()
   }
 
   act(body: SkaterBody | null, play: Play) {
@@ -82,7 +103,7 @@ export class ReplayRecorder {
 
   // Prepare the marked goal; false when too little was recorded.
   cue(): boolean {
-    const first = Math.max(0, this.count - FRAMES)
+    const first = Math.max(0, this.count - this.size)
     this.from = Math.max(first, this.goalFrame - BEFORE * RATE)
     this.to = Math.min(this.count - 1, this.goalFrame + AFTER * RATE)
     this.rewind()
@@ -106,14 +127,14 @@ export class ReplayRecorder {
   }
 
   onIce(index: number) {
-    return this.data[(mod(Math.floor(this.cursor)) * this.bodies.length + index) * FIELDS + 7] === 1
+    return this.data[(this.slot(Math.floor(this.cursor)) * this.bodies.length + index) * FIELDS + 7] === 1
   }
 
   private sample() {
     const frame = Math.floor(this.cursor)
     const t = this.cursor - frame
-    const a = mod(frame)
-    const b = mod(Math.min(this.to, frame + 1))
+    const a = this.slot(frame)
+    const b = this.slot(Math.min(this.to, frame + 1))
     const n = this.bodies.length
     this.stand.forEach((body, i) => {
       const p = (a * n + i) * FIELDS
@@ -151,9 +172,10 @@ export class ReplayDirector {
   private fov = 46
   private side: 1 | -1 = 1
 
-  constructor(readonly recorder: ReplayRecorder, private readonly reset: () => void) {}
+  constructor(public recorder: ReplayRecorder, private readonly reset: () => void) {}
 
-  start(goalSide: 1 | -1, camera: PerspectiveCamera): boolean {
+  start(goalSide: 1 | -1, camera: PerspectiveCamera, recorder = this.recorder): boolean {
+    this.recorder = recorder
     if (!this.recorder.cue()) return false
     this.active = true
     this.side = goalSide

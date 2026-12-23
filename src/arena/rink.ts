@@ -8,15 +8,17 @@ import {
   Mesh,
   Object3D,
   MeshStandardMaterial,
-  MeshPhysicalMaterial,
   Shape,
   ShapeGeometry,
   SRGBColorSpace,
   DoubleSide,
   BoxGeometry,
   RepeatWrapping,
+  Vector4,
   type Texture,
 } from 'three'
+import { MeshPhysicalNodeMaterial } from 'three/webgpu'
+import { exp, float, normalLocal, positionGeometry, positionLocal, sin, step, uniform, uv } from 'three/tsl'
 import { RINK } from '../config'
 import { perimeterPoints } from '../physics/geometry'
 import { paintIceTexture, makeScratchTexture } from './icePainter'
@@ -32,6 +34,9 @@ export interface RinkResult {
   iceMesh: Mesh
   setReflection(scale:number):void
   watch(camera:Camera):void
+  // the panes next to a point on the boards start to shake
+  shakeGlass(x:number,z:number,strength:number):void
+  setTime(seconds:number):void
 }
 
 export function buildRink(marks: Texture): RinkResult {
@@ -70,7 +75,7 @@ export function buildRink(marks: Texture): RinkResult {
 
   // ---- plexiglass above the boards
   const glassGeo = wallRibbon(pts, RINK.boardHeight + 0.06, RINK.boardHeight + 0.06 + RINK.glassHeight, true, 0, openAtBench)
-  const glassMat = new MeshPhysicalMaterial({
+  const glassMat = new MeshPhysicalNodeMaterial({
     color: 0xdfeaf2,
     transparent: true,
     opacity: 0.14,
@@ -80,6 +85,14 @@ export function buildRink(marks: Texture): RinkResult {
     side: DoubleSide,
     depthWrite: false,
   })
+  // damped ringing around the last impact, strongest at the free upper edge
+  const clock = uniform(0)
+  const impact = uniform(new Vector4(0, 0, 0, -100)) // x, z, strength, time
+  const age = clock.sub(impact.w)
+  const away = positionGeometry.xz.sub(impact.xy)
+  const ringing = exp(age.mul(-4.2)).mul(impact.z).mul(exp(away.dot(away).mul(-0.16))).mul(step(0, age))
+  glassMat.positionNode = positionLocal.add(normalLocal.mul(sin(age.mul(46)).mul(ringing).mul(uv().y.mul(0.8).add(0.2)).mul(0.11)))
+  glassMat.opacityNode = float(0.14).add(ringing.mul(0.14))
   const glass = new Mesh(glassGeo, glassMat)
   group.add(glass)
 
@@ -113,7 +126,15 @@ export function buildRink(marks: Texture): RinkResult {
   floor.position.y = -0.01
   group.add(floor)
 
-  return { group, iceMesh, setReflection, watch }
+  return {
+    group, iceMesh, setReflection, watch,
+    shakeGlass(x, z, strength) {
+      // a soft bump must not silence a hard one that is still ringing
+      const left = impact.value.z * Math.exp(-4.2 * (clock.value - impact.value.w))
+      if (strength > left) impact.value.set(x, z, Math.min(1, strength), clock.value)
+    },
+    setTime(seconds) { clock.value = seconds },
+  }
 }
 
 // no glass in front of the players' benches

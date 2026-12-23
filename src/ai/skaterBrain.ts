@@ -13,6 +13,8 @@ export interface Difficulty {
   // range forwards aim for, in metres from the middle of the net (posts at 0.915)
   aimWidth: readonly [number, number]
   keeper: KeeperSkill
+  // how often checkers go for the body, 1 = normal
+  hitting?: number
 }
 
 export interface KeeperSkill {
