@@ -51,7 +51,20 @@ It works in every one-player mode, and is player 2 in 2 PLAYERS.
 | 2 PLAYERS: it moves only player 2 | |
 | Any button skips a goal replay | |
 
-## 5. Long run (2 hours, leave it alone)
+## 5. New: season, show, online
+
+| Step | Result |
+|---|---|
+| CUP & SEASON: play one cup match, CONTINUE, close the page, open it again: the result is still there | |
+| Show before the match: lights, line-ups, length | |
+| Commentator: understandable, not too much talk | |
+| Final screen: three stars, BEST GOALS | |
+| Goal lights and flashes: exciting or too much | |
+| Controller vibration: too weak, right, too strong | |
+| Players: faces, beards and builds look right close up | |
+| PLAY ONLINE with a friend on another network: connects, smooth, both see the same score | |
+
+## 6. Long run (2 hours, leave it alone)
 
 Open https://artisvitols.github.io/hockey/?ai=1&period=2400 and keep the tab in front, with sleep mode off. Set Performance display to **Detailed** first.
 

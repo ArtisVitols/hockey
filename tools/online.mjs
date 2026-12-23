@@ -9,7 +9,7 @@ for (const [name, page] of [['host', a], ['guest', b]]) {
   page.setDefaultTimeout(45000)
   page.on('pageerror', e => problems.push(`${name}: ${e.message}`))
 }
-const URL = 'http://localhost:5173/?webgl=1&manualClock&frames=2&nostun&seed='
+const URL = 'http://localhost:5173/?webgl=1&manualClock&nodraw&frames=2&nostun&seed='
 const click = (page, q) => page.evaluate(q => document.querySelector(q).click(), q)
 const value = (page, name) => page.waitForFunction(n => document.querySelector(`textarea[name=${n}]`)?.value, name).then(v => v.jsonValue())
 const board = page => page.evaluate(() => document.querySelector('#sb-a').textContent + ' ' + document.querySelector('#sb-b').textContent)

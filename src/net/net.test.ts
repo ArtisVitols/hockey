@@ -66,7 +66,7 @@ test('the guest sees exactly the same match through all phases', () => {
   showFrame(guest, g, readFrame(travel(writeFrame(host, h, 1, extra)), h.length)!, readFrame(travel(writeFrame(host, h, 1, extra)), h.length)!, 0)
   expect(guest.match.statistics()).toEqual(host.match.statistics())
   expect([...guest.match.ledger.people].map(([b, p]) => [g.indexOf(b), p])).toEqual([...host.match.ledger.people].map(([b, p]) => [h.indexOf(b), p]))
-})
+}, 30000) // a whole match, compared at every third of a second
 
 test('a shootout reaches the guest', () => {
   const { host, guest, h, g } = pair(8)

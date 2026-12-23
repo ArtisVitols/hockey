@@ -6,7 +6,7 @@ const { browser, page } = await openGame(240, 160)
 page.setDefaultTimeout(60000)
 const saved = () => page.evaluate(() => JSON.parse(localStorage.getItem('hockey.competition')))
 const open = async () => {
-  await page.goto('http://localhost:5173/?webgl=1&seed=5&manualClock&frames=2')
+  await page.goto('http://localhost:5173/?webgl=1&seed=5&manualClock&nodraw&frames=2')
   await page.waitForFunction(() => window.__game)
 }
 // our player shoots at the net whenever he has the puck

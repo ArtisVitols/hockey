@@ -99,5 +99,5 @@ try {
     return [command('KeyS'),command('KeyW'),
       ...Array.from(panel.querySelectorAll('input'),el=>el.type==='checkbox'?el.checked:el.value)]
   })
-  check('all preferences restored',JSON.stringify(saved)===JSON.stringify(['KeyW','KeyS','55','56','57','58',false,'0.26','1.3',true,true,false]),saved)
+  check('all preferences restored',JSON.stringify(saved)===JSON.stringify(['KeyW','KeyS','55','56','57','58','59',false,'0.26','1.3',false,true,true,false,false,false]),saved)
 } finally {await browser.close()}

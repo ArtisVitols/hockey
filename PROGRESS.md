@@ -1,5 +1,9 @@
 # Development handoff
 
+## Update 2026-12-23
+
+Added on branch `season-show`: cup and season, eight clubs with styles, online match for two (WebRTC, host simulates), entrance show, line-ups, three stars, best goals, trophy scene, commentator, goal lights, shaking glass, flags and flashes, controller vibration, eight player heads with beards, two helmets and builds. Checked by unit tests and the browser suite, including two pages that play each other. Not checked: online play between two real networks, vibration on a physical controller, the new effects on a real GPU.
+
 ## Current work
 
 Local qualification of bf38cb5e passed T1, replay, extended matches and restart checks. See [measurements](qa/roadmap/charge/measurements.md) and [all 33 gates](qa/roadmap/README.md). Release remains open. Next collect physical controller, display, GPU, real-time endurance and human review evidence on this manifest. Review Classic aim and Hard scoring with players before tuning.

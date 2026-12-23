@@ -38,7 +38,7 @@ node tools/pausecam.mjs       # pause menu, camera views, vertical-cam input rem
 
 The e2e tools race a live AI sim (faceoff coin-flips, stoppages), so individual assertions occasionally fail on unlucky runs; rerun before treating a failure as real.
 
-Debug/test URL params: `?webgl=1` force WebGL2 · `?renderer=webgpu` force WebGPU · `?menu=0` skip menu into 1P · `?ai=1` AI-vs-AI demo · `?controls=classic` classic scheme · `?camview=broadcast|close|vertical` follow-camera view · `?cam=x,y,z` orbit camera at position · `?frames=N` stop render loop after N frames (screenshots) · `?period=seconds` · `?difficulty=easy|medium|hard`.
+Debug/test URL params: `?webgl=1` force WebGL2 · `?renderer=webgpu` force WebGPU · `?menu=0` skip menu into 1P · `?ai=1` AI-vs-AI demo · `?controls=classic` classic scheme · `?camview=broadcast|close|vertical` follow-camera view · `?cam=x,y,z` orbit camera at position · `?frames=N` stop render loop after N frames (screenshots) · `?nodraw` (dev server) no drawing at all, for tests of logic only · `?period=seconds` · `?difficulty=easy|medium|hard`.
 
 ## Architecture
 
@@ -61,6 +61,14 @@ Debug/test URL params: `?webgl=1` force WebGL2 · `?renderer=webgpu` force WebGP
 **Speed test** (`src/ui/speedTest.ts`): runs an AI match at `?speedtest` with fixed settings held in memory, reloading once per renderer. Progress is in sessionStorage, saved player settings are never written. `game` in the result is the main-thread time per frame: dips that do not show there come from outside the game's code.
 
 **Penalties**: `World.onFoul` reports fouls, `Match.foul` holds them as a delayed call until the offending team controls the puck, and `match.penalties` is the only record of who sits. `GameSession.refreshLines()` rebuilds `teams`, `match.roles` and `world.skaters` from penalties and pulled goalies, so nothing else may edit those lists. A line can have 3 to 6 skaters: look jobs up in `match.roles`, never by index.
+
+**Clubs and competitions**: `src/game/clubs.ts` holds the eight clubs with roster and style; `node tools/clubs.mjs 3 100` plays a round robin and prints win rates, run it after changing a style. `src/game/season.ts` is the pure logic of cup and season (saved as `hockey.competition`), `src/ui/season.ts` its page.
+
+**Scenes** (`src/render/show.ts`): the entrance and the trophy scene move stand-in bodies like a replay, the simulation waits. `__game.show(scene, seconds)` drives them in tests. Objects that are hidden until then belong in `staged` in `main.ts`, or their shaders stall the first frame.
+
+**Online** (`src/net/`): the host simulates, the guest never steps the world. `protocol.ts` turns the match into a 60 Hz picture (`writeFrame`/`showFrame`) and one-time events, `mirror.ts` smooths uneven packets, `link.ts` is the WebRTC connection. New state that the guest must see goes into the frame; new hooks of world, puck, match or session need a `relay()` line in `main.ts`. In `main.ts` `me` is the team of this computer's player: never assume 0 in input or camera code. Every message is validated because the other side may run changed code. Raise `PROTOCOL` when a message changes.
+
+**Player looks**: `skater.glb` holds eight heads, two helmets and two jerseys as separate meshes. `glbPlayer.ts` stacks heads and helmets into the kit mesh, and `src/players/looks.ts` picks by club and person, so a look costs no draw call. The head list must match `HEADS` in `blender/build_players.py`.
 
 **Replays** (`src/render/replay.ts`): `ReplayRecorder` stores poses and animation triggers at 60 Hz since the last faceoff, `ReplayDirector` plays them on stand-in bodies. The simulation is not stepped meanwhile and never rewound. New animation triggers must go through `act()` in `main.ts` or replays will miss them.
 

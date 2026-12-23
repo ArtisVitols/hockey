@@ -88,6 +88,8 @@ async function start() {
   const params = new URLSearchParams(window.location.search)
   const trace = params.has('profile') ? new FrameTrace() : null
   const manualClock = import.meta.env.DEV && params.has('manualClock')
+  // tests of the game itself skip the slow software drawing
+  const drawn = !(import.meta.env.DEV && params.has('nodraw'))
   const useOrbit = params.get('cam') !== null
 
   const follow = new FollowCamera()
@@ -640,7 +642,10 @@ async function start() {
     if (!online) return
     const { host, link } = online
     if (m.type === 'pause') {
-      if (match.phase !== 'game_over' && !(paused && m.on === true)) setPaused(m.on === true)
+      if (match.phase === 'game_over') return
+      // nobody plays on while the other one is looking at another tab
+      if (m.on !== true && document.hidden) askPause(true)
+      else if (!(paused && m.on === true)) setPaused(m.on === true)
     } else if (m.type === 'rematch') {
       online.rematch[1 - me] = true
       agreeRematch()
@@ -1488,10 +1493,10 @@ async function start() {
     }
 
     if (!document.hidden && !paused && !manualClock) quality.frame(elapsed)
-    iceEffects.render(renderer)
+    if (drawn) iceEffects.render(renderer)
     const restore = fresh && !manualClock && stopAfter === Infinity && !speed?.quick ? drawEverything(!frameCount) : null
     fresh = false
-    post.render()
+    if (drawn) post.render()
     restore?.()
     gpuTimer.collect()
     speed?.frame(elapsed, gpuTimer.milliseconds, renderer.info.render.drawCalls, performance.now() - now, `${renderer.domElement.width}×${renderer.domElement.height}`)

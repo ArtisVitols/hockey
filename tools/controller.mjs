@@ -5,13 +5,14 @@ import { check, openGame } from './smoke.mjs'
 const { browser, page } = await openGame(320, 200)
 page.setDefaultTimeout(60000)
 await page.addInitScript(() => {
-  window.pad = { index: 0, id: 'test', mapping: 'standard', axes: [0, 0, 0, 0], buttons: Array.from({ length: 17 }, () => ({ pressed: false, value: 0 })) }
+  window.shakes = []
+  window.pad = { vibrationActuator: { playEffect: async (type, effect) => { window.shakes.push({ type, ...effect }); return 'complete' }, reset: async () => 'complete' }, index: 0, id: 'test', mapping: 'standard', axes: [0, 0, 0, 0], buttons: Array.from({ length: 17 }, () => ({ pressed: false, value: 0 })) }
   Object.defineProperty(navigator, 'getGamepads', { value: () => [window.pad] })
   window.press = (i, down) => { window.pad.buttons[i] = { pressed: down, value: +down } }
 })
 const run = fn => page.evaluate(fn)
 try {
-  await page.goto('http://localhost:5173/?webgl=1&seed=3&manualClock&menu=0&frames=2')
+  await page.goto('http://localhost:5173/?webgl=1&seed=3&manualClock&nodraw&menu=0&frames=2')
   await page.waitForFunction(() => window.__game)
   const draw = await run(() => {
     const game = window.__game
@@ -74,12 +75,25 @@ try {
     return out
   })
   check('LB passes and RT shoots', actions.pass && actions.shot, actions)
+  const shakes = await run(() => window.shakes)
+  check('the controller vibrates with the game', shakes.length > 2 && shakes.every(s => s.type === 'dual-rumble' && s.duration > 0 && s.strongMagnitude <= 1 && s.weakMagnitude <= 1), shakes.length)
+  check('vibration can be switched off', await run(() => {
+    const box = document.querySelector('#rumble')
+    box.checked = false
+    box.dispatchEvent(new Event('change'))
+    window.shakes.length = 0
+    for (let n = 0; n < 60; n++) window.__game.advance(0.5)
+    const quiet = window.shakes.length === 0
+    box.checked = true
+    box.dispatchEvent(new Event('change'))
+    return quiet
+  }))
   await page.keyboard.down('KeyW')
   const keys = await run(() => { while (window.__game.match().phase !== 'play') window.__game.advance(0.1); window.__game.advance(0.1); return window.__game.p1move() })
   await page.keyboard.up('KeyW')
   check('keyboard still works beside it', keys.z < -0.9, keys)
 
-  await page.goto('http://localhost:5173/?webgl=1&seed=3&manualClock&frames=2')
+  await page.goto('http://localhost:5173/?webgl=1&seed=3&manualClock&nodraw&frames=2')
   await page.waitForFunction(() => window.__game)
   const two = await run(() => {
     document.querySelector('[data-mode="2p"]').click()

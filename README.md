@@ -6,6 +6,12 @@ A 3D ice hockey game that runs in the browser. Three.js (WebGPU with WebGL2 fall
 
 ## Features
 
+- Online match against a friend: send an invite link, paste the reply, play. The two browsers connect directly, without a game server
+- Cup (three wins) and season (seven rounds, table, top scorers, play-offs), saved in the browser, with a trophy scene for the champions
+- Eight clubs with their own colours, rosters and playing styles
+- Show before the match with light beams and line-ups, commentator, three stars and the best goals at the end
+- Players with different faces, beards, helmets and builds
+- Goal light show, glass that shakes on hits, flags and camera flashes in the crowd, controller vibration
 - Glossy NHL-broadcast-style ice with real-time planar reflections, skate cuts that stay for the whole period and snow from hard stops
 - HDR arena lighting, ambient occlusion and colour grading
 - Full seating bowl whose fans stand up for their own club, substitutes on the benches, penalty boxes, a referee and two linesmen, live scoreboard and LED ribbon
@@ -60,6 +66,15 @@ Both schemes: **F9** pull goalie (F10 for P2 in 2-player), **Esc** options menu 
 
 Gamepad (player 1 in one-player modes, beside keyboard and mouse; player 2 in 2-player): left stick skate, right stick aim, RT/A shoot, LB/X pass, L3/LT sprint, B poke, B with D-pad left/right deke, R3 check, RB track puck, Y switch.
 
+## Play online
+
+1. Both players choose their club as home side and their own controls. Period length, rules and difficulty come from the host.
+2. The host selects **PLAY ONLINE → INVITE A FRIEND** and sends the link in any chat.
+3. The friend opens it, selects **MAKE MY REPLY** and sends the reply code back.
+4. The host pastes the reply and selects **CONNECT**. The match starts for both.
+
+The host's computer runs the match, so the guest's controls arrive with the delay of the connection. Either player can pause. Goal replays and the show before the match are off online. Invite and reply contain the internet address of the sender: give them only to the person you play with. There is no relay server, so some mobile, school and company networks cannot connect. A public STUN server (Google) is asked for the own address when an invite or reply is made.
+
 ## Development
 
 ```bash
@@ -93,7 +108,7 @@ Deployment: every push to `main` builds and publishes to GitHub Pages via `.gith
 
 ## Exhibition update
 
-Pick two different clubs from Glacier, Northbank, Aurora and Forge. Standard enforces offside, icing and penalties. Arcade skips all three. A minor lasts a sixth of a period, 30 seconds in a three-minute period. Body checks away from the puck, hits from behind and stick checks close to a carrier's body risk a penalty. Any key, click or controller button skips a goal replay; the Goal replays switch turns them off. Open Gameplay & audio to adjust master, crowd, music and effect volumes. Open Graphics settings, also in the pause menu, to choose the renderer and single effects or select Auto, Low, Medium, High or Ultra quality. Ultra draws 25% more resolution in each direction with finer shadows, reflections and players; Auto stops at High. These settings and the matchup are saved in this browser.
+Pick two different clubs. Each has a playing style, shown under the choice, that changes pace, shooting, passing, hitting and its goalie a little. Standard enforces offside, icing and penalties. Arcade skips all three. A minor lasts a sixth of a period, 30 seconds in a three-minute period. Body checks away from the puck, hits from behind and stick checks close to a carrier's body risk a penalty. Any key, click or controller button skips a goal replay; the Goal replays switch turns them off. Open Gameplay & audio to adjust master, crowd, music and effect volumes. Open Graphics settings, also in the pause menu, to choose the renderer and single effects or select Auto, Low, Medium, High or Ultra quality. Ultra draws 25% more resolution in each direction with finer shadows, reflections and players; Auto stops at High. These settings and the matchup are saved in this browser.
 
 - Tap F just before the puck drops for a better chance at the draw. Player two uses the pass button. Early taps use up the attempt.
 - R switches skaters without possession. Classic also supports S, and player two can use Y.

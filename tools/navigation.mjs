@@ -26,6 +26,7 @@ try {
     const deadzone=preferences.deadzone
     press(13)
     press(13)
+    press(13)
     press(0)
     const contrast=preferences.contrast
     let changed=false
