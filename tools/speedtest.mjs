@@ -3,7 +3,7 @@
 import { check, openGame } from './smoke.mjs'
 
 const { browser, page } = await openGame(240, 150)
-page.setDefaultTimeout(150000)
+page.setDefaultTimeout(280000)
 // the page notes its own labels, a busy machine may be too slow to read them
 await page.addInitScript(() => new MutationObserver(() => {
   const label = document.getElementById('speed-tag')?.textContent

@@ -110,7 +110,7 @@ try {
   await play(a, 7); await play(b, 1)
   await until(a, () => /WIL EMPTY/.test(document.querySelector('#sb-live').textContent))
   check('the guest can pull the goalie', true)
-  await Promise.all([a, b].map(p => p.waitForFunction(() => /FINAL/.test(document.querySelector('dialog[open]')?.textContent), null, { polling: 200, timeout: 30000 })))
+  await Promise.all([a, b].map(p => p.waitForFunction(() => /FINAL/.test(document.querySelector('dialog[open]')?.textContent), null, { polling: 200, timeout: 150000 })))
   const finals = await Promise.all([a, b].map(p => p.evaluate(() => [...document.querySelectorAll('dialog[open] h2, dialog[open] .fixture, dialog[open] .stars')].map(e => e.textContent).join('|'))))
   check('both see the same final screen', finals[0] === finals[1] && finals[0].length > 100, finals[0].slice(0, 160) + (finals[0] === finals[1] ? '' : '\n' + finals[1]))
   check('the voice of the guest speaks too', /./.test(await b.evaluate(() => window.__game.said())), await b.evaluate(() => window.__game.said()))

@@ -655,7 +655,10 @@ async function start() {
     } else if (m.type === 'start') {
       const pair = m.clubs as [number, number]
       const period = Number(m.period)
-      if (!Array.isArray(pair) || pair.length !== 2 || !pair.every(isClub) || !(period >= 10 && period <= 1200)) return link.close()
+      if (!Array.isArray(pair) || pair.length !== 2 || !pair.every(isClub) || !(period >= 10 && period <= 1200)) {
+        link.close()
+        return link.onClose?.()
+      }
       document.querySelectorAll<HTMLDialogElement>('dialog[open]').forEach(d => { d.close(); d.remove() })
       menu.hide()
       document.body.classList.add('guest')
