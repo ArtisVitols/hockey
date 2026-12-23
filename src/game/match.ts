@@ -63,7 +63,8 @@ export class Match {
   onEvent: ((e: MatchEvent) => void) | null = null
 
   private rules: Rules
-  get delayedOffside() { return this.arcade ? null : this.rules.delayed }
+  get delayedOffside() { return this.arcade ? null : this.mirroredOffside ?? this.rules.delayed }
+  private mirroredOffside: 0 | 1 | null = null
   private timer = 1.2
   private dot: Dot = CENTER_DOT
   private drawTime = [Infinity, Infinity]
@@ -149,6 +150,17 @@ export class Match {
     this.onEvent?.({ type: 'delayed_penalty', penalty: this.delayed })
   }
 
+  // State of a match that runs on the other computer. The clock, score and
+  // phase are plain fields; this covers the rest.
+  mirrorState(s: { offside: 0 | 1 | null, shootout: { team: 0 | 1, goals: [number, number] } | null, delayed: SkaterBody | null, penalties: { body: SkaterBody, remaining: number }[] }) {
+    this.mirroredOffside = s.offside
+    this.shootout = s.shootout && Object.assign(this.shootout ?? new Shootout(), { attempts: s.shootout.team })
+    s.shootout?.goals.forEach((n, t) => { this.shootout!.goals[t] = n })
+    const penalty = (body: SkaterBody, remaining = 0): Penalty => ({ team: this.world.teamOf.get(body)!, body, foul: 'TRIPPING', remaining })
+    this.delayed = s.delayed && penalty(s.delayed)
+    this.penalties.splice(0, this.penalties.length, ...s.penalties.map(p => penalty(p.body, p.remaining)))
+  }
+
   private callPenalty(): Penalty {
     const penalty = this.delayed!
     this.delayed = null
@@ -177,7 +189,7 @@ export class Match {
 
   restart(periodSeconds?: number): void {
     this.shootout = null
-    this.delayed = this.scorer = null
+    this.delayed = this.scorer = this.mirroredOffside = null
     this.penalties.length = 0
     this.onLineChange?.('regular')
     if (periodSeconds) this.options.periodSeconds = periodSeconds

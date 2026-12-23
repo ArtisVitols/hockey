@@ -19,6 +19,10 @@ import { ShowDirector, INTRO_SECONDS, TROPHY_SECONDS, type Scene as ShowScene } 
 import { Lineups } from './ui/lineups'
 import { loadCompetition, openSeason, saveCompetition } from './ui/season'
 import { boardsSDF } from './physics/geometry'
+import type { Link } from './net/link'
+import { Timeline } from './net/mirror'
+import { PHASES, readDeed, readEvent, readFrame, readHeld, readStats, showFrame, writeEvent, writeFrame, writeHeld, writeStats, type Deed, type EventName } from './net/protocol'
+import { isClub, notice, openOnline, takeInvite } from './ui/online'
 import {
   Scene,
   type Light,
@@ -247,7 +251,7 @@ async function start() {
             facts: { ...lastShot, passes: e.assist ? 1 : 0, winner: false, late: match.period > 2 && match.clock < match.options.periodSeconds / 4 } })
         }
         if (!preferences.reduced) lightShow.start('goal', beams(by), 2.8, match.attackDirOf(by) * GOAL.lineX, 0)
-        if (mode === '2p' || padInUse) rumble(by === (mode === '2p' ? 1 : 0) ? 'goal' : 'conceded')
+        if (mode === '2p' || padInUse) rumble(by === (mode === '2p' ? 1 : me) ? 'goal' : 'conceded')
         showBanner('GOAL!', 2.6, [e.powerPlay ? 'POWER PLAY' : '', e.scorer ? `${club} #${sweaterOf.get(e.scorer)} ${nameOf(e.scorer).toUpperCase()}` : club,
           e.assist ? `ASSIST ${nameOf(e.assist).toUpperCase()}` : ''].filter(Boolean).join(' · '))
         recorder.mark()
@@ -341,7 +345,7 @@ async function start() {
         const back = () => { pauseMenu.onExit?.(); openSeason(seasonHost) }
         if (won) startShow('trophy', back)
         else back()
-      }] : ['REMATCH', () => restart()],
+      }] : ['REMATCH', () => online ? askRematch() : restart()],
       exit: () => pauseMenu.onExit?.(),
       reel: best.length ? done => playReel(best, done) : undefined,
     })
@@ -363,6 +367,7 @@ async function start() {
 
   const queued = new ShotBuffer()
   const padQueue = new ShotBuffer()
+  const padQueue2 = new ShotBuffer()
 
   window.addEventListener('resize', () => {
     camera.aspect = window.innerWidth / window.innerHeight
@@ -493,12 +498,33 @@ async function start() {
   const switcher2 = new PlayerSwitcher(teamSkaters[1], () => match.defendsOf(1))
   let controlled2 = switcher2.current
 
+  // ---- online: the host's computer runs the match. The guest sends controls
+  // and shows the pictures and events that come back.
+  let online: { link: Link, host: boolean, line: Timeline, waiting?: HTMLDialogElement, rematch: [boolean, boolean] } | null = null
+  // the team steered with this computer's own controls
+  let me: 0 | 1 = 0
+  const guest = () => !!online && !online.host
+  const roster = [...visuals.keys()]
+  // controls of the other person, on the host
+  const remote = { intent: emptyIntent(), aimed: false, charge: 0, count: -1, at: 0, deeds: [] as Deed[] }
+  const forgetRemote = () => {
+    Object.assign(remote.intent, emptyIntent(), { facing: undefined, stickAim: undefined, trackPuck: false })
+    remote.deeds.length = remote.charge = 0
+  }
+  const twoPeople = () => mode === '2p' || mode === 'online'
+
   function restart(period?: number) {
     endShow()
     endReplay()
     voice.hush()
     lightShow.reset()
     goals.length = 0
+    if (online) {
+      online.waiting?.remove()
+      online.rematch.fill(false)
+      outbox.length = 0
+    }
+    announce(period)
     crowd.setFlashes(0)
     replayed = true
     recorder.clear()
@@ -515,7 +541,9 @@ async function start() {
     swapControlled(switcher.reset())
     world.intents.set(controlled2, emptyIntent())
     controlled2 = switcher2.reset()
-    if (mode === '2p') world.intents.set(controlled2, pad.intent)
+    if (twoPeople()) world.intents.set(controlled2, mode === '2p' ? pad.intent : remote.intent)
+    forgetRemote()
+    online?.line.clear()
     session.drill = mode === 'practice' ? (document.querySelector<HTMLSelectElement>('#drill')!.value as Drill) : null
     session.restart(period)
     if (mode === 'shootout') match.beginShootout()
@@ -541,6 +569,152 @@ async function start() {
     },
   }
   document.querySelector('#menu [data-action=season]')!.addEventListener('click', () => openSeason(seasonHost))
+  // ---- online match: set-up, pause, rematch and the end
+  const findFriend = (invite: string | null = null) => openOnline(setup.home.selectedIndex, ({ link, host, club, rival }) => {
+    online = { link, host, line: new Timeline(), rematch: [false, false] }
+    me = host ? 0 : 1
+    remote.count = -1
+    link.onClose = () => {
+      leaveOnline()
+      if (document.querySelector('#menu.hidden')) pauseMenu.onExit?.()
+      document.querySelectorAll<HTMLDialogElement>('dialog[open]').forEach(d => { d.close(); d.remove() })
+      notice('CONNECTION LOST', 'The other player left, or the connection broke.', 'MAIN MENU', () => {})
+    }
+    link.onTrouble = trouble => { if (trouble) showBanner('CONNECTION TROUBLE', 4) }
+    link.onMessage = receive
+    link.onState = data => {
+      if (host) {
+        const held = readHeld(data)
+        if (!held || held.count <= remote.count) return
+        const { count, charge, stick, track, ...move } = held
+        Object.assign(remote, { count, charge, aimed: stick, at: performance.now() })
+        Object.assign(remote.intent, move, { trackPuck: track, shootHeld: charge > 0 })
+      } else {
+        const frame = readFrame(data, roster.length)
+        if (frame) online?.line.add(frame, performance.now() / 1000)
+      }
+    }
+    // nobody can play in the club of the other
+    if (host) startOnline([club, rival === club ? (club + 1) % clubs.length : rival])
+  }, invite, params.has('nostun') ? [] : undefined)
+  document.querySelector('#menu [data-action=online]')!.addEventListener('click', () => findFriend())
+  const invited = () => {
+    const invite = takeInvite()
+    if (invite && !document.querySelector('#menu.hidden')) findFriend(invite)
+  }
+  window.addEventListener('hashchange', invited) // the link was opened in a page that already runs
+  invited()
+
+  function startOnline(pair: [number, number]) {
+    const r = menu.result('online')
+    menu.hide()
+    begin(r, pair, setup.rules.value)
+  }
+  function leaveOnline() {
+    const was = online
+    online = null
+    me = 0
+    document.body.classList.remove('guest')
+    if (was) {
+      was.link.onClose = undefined
+      was.link.close()
+    }
+  }
+  window.addEventListener('pagehide', () => online?.link.close())
+  function askRematch() {
+    if (!online) return
+    online.rematch[me] = true
+    online.link.send({ type: 'rematch' })
+    online.waiting = notice('REMATCH', 'Waiting for the other player…', 'LEAVE', () => pauseMenu.onExit?.())
+    agreeRematch()
+  }
+  function agreeRematch() {
+    if (online?.host && online.rematch.every(Boolean)) restart()
+  }
+  // the host tells the guest what is played, also at every restart
+  function announce(period?: number) {
+    if (!online?.host) return
+    online.link.send({ type: 'start', clubs: sides.map(s => clubs.indexOf(s)), rules: setup.rules.value, period: period ?? match.options.periodSeconds })
+  }
+  function receive(m: Record<string, unknown>) {
+    if (!online) return
+    const { host, link } = online
+    if (m.type === 'pause') {
+      if (match.phase !== 'game_over' && !(paused && m.on === true)) setPaused(m.on === true)
+    } else if (m.type === 'rematch') {
+      online.rematch[1 - me] = true
+      agreeRematch()
+    } else if (host) {
+      const deed = m.type === 'deed' ? readDeed(m) : null
+      if (deed && remote.deeds.length < 20) remote.deeds.push(deed)
+    } else if (m.type === 'start') {
+      const pair = m.clubs as [number, number]
+      const period = Number(m.period)
+      if (!Array.isArray(pair) || pair.length !== 2 || !pair.every(isClub) || !(period >= 10 && period <= 1200)) return link.close()
+      document.querySelectorAll<HTMLDialogElement>('dialog[open]').forEach(d => { d.close(); d.remove() })
+      menu.hide()
+      document.body.classList.add('guest')
+      begin({ ...menu.result('online'), periodSeconds: period }, pair, m.rules === 'Arcade' ? 'Arcade' : 'Standard')
+      controlled = teamSkaters[1][0]!
+    } else if (m.type === 'stats') readStats(m, match, roster)
+    else if (m.type === 'event') {
+      const event = readEvent(m, roster)
+      if (event) online.line.happen(event)
+    }
+  }
+  // what happened since the last picture, on the host
+  const outbox: ReturnType<typeof writeEvent>[] = []
+  let sentAt = 0
+  let statsAt = 0
+  function sendPicture(time: number) {
+    if (!online?.host) return
+    if (match.phase === 'game_over' && outbox.length || time - statsAt > 1) {
+      statsAt = time
+      online.link.send(writeStats(match, roster))
+    }
+    for (const event of outbox.splice(0)) online.link.send({ ...event, time })
+    if (time - sentAt < 1 / 65) return
+    sentAt = time
+    online.link.sendState(writeFrame(session, roster, time, { hostControl: controlled, guestControl: controlled2 }))
+  }
+  // the guest's side of it
+  const handlers = new Map<EventName, (...args: never[]) => void>()
+  function showPicture(dt: number, now: number) {
+    if (!online || online.host || paused) return
+    const view = online.line.at(now)
+    if (!view) return
+    session.elapsed += dt
+    for (const event of view.events) {
+      const [phase, period, home, away] = event.state
+      match.phase = PHASES[phase]!
+      match.period = period
+      match.score[0] = home
+      match.score[1] = away
+      if (event.shot) world.lastShot = event.shot
+      if (event.save) world.lastSave = event.save
+      if (event.name === 'match') match.scorer = (event.args[0] as { scorer?: SkaterBody }).scorer ?? null
+      handlers.get(event.name)?.(...event.args as never[])
+      if (paused) return // the final screen
+    }
+    const nets = goalieBrains.map(k => k.enabled)
+    const steered = showFrame(session, roster, view.a, view.b, view.t)
+    controlled = steered.guestControl
+    controlled2 = steered.hostControl
+    if (match.phase === 'play' && !match.shootout) goalieBrains.forEach((k, i) => {
+      if (k.enabled !== nets[i]) showBanner(k.enabled ? 'GOALIE RETURNS' : 'GOALIE PULLED', 1.6)
+    })
+    if (match.phase === 'play' || match.phase === 'goal') recorder.record(dt, world)
+  }
+  // every hook of the match runs here and, for a guest, over there as well
+  function relay<T extends object, K extends keyof T>(from: T, key: K, name: EventName) {
+    const run = from[key] as (...args: unknown[]) => void
+    handlers.set(name, run as never)
+    from[key] = ((...args: unknown[]) => {
+      if (online?.host) outbox.push(writeEvent(name, args, 0, session, roster))
+      run(...args)
+    }) as T[K]
+  }
+
   menu.onStart = r => begin(r, [setup.home.selectedIndex, setup.away.selectedIndex], setup.rules.value)
   function begin(r: MenuResult, pair: [number, number], rules: string, part: Competition | null = null) {
     competition = part
@@ -569,7 +743,7 @@ async function start() {
     pauseMenu.setSelected('controls', r.controls)
     restart(r.periodSeconds)
     sound.resume()
-    if (preferences.intro && !preferences.reduced && !manualClock && !orbit && mode !== 'practice' && mode !== 'shootout') startShow('intro')
+    if (preferences.intro && !preferences.reduced && !manualClock && !orbit && mode !== 'practice' && mode !== 'shootout' && mode !== 'online') startShow('intro')
   }
 
   // pause menu (Escape) + pull goalie (F9 = your net, F10 = P2's net in 2P)
@@ -583,6 +757,7 @@ async function start() {
     classic.reset()
     pad.reset()
     padQueue.clear()
+    padQueue2.clear()
     queued.clear()
   }
   window.addEventListener('blur', resetInput)
@@ -596,7 +771,12 @@ async function start() {
     if (p) pauseMenu.show()
     else pauseMenu.hide()
   }
-  pauseMenu.onResume = () => setPaused(false)
+  // a pause by hand stops the match for both people
+  const askPause = (p: boolean) => {
+    setPaused(p)
+    online?.link.send({ type: 'pause', on: p })
+  }
+  pauseMenu.onResume = () => askPause(false)
   pauseMenu.onCamera = (v) => {
     follow.mode = v
     localStorage.setItem('hockey.camera', v)
@@ -618,6 +798,7 @@ async function start() {
     world.intents.set(controlled, activeInput().intent)
   }
   pauseMenu.onExit = () => {
+    leaveOnline()
     setPaused(false)
     mode = 'demo'
     competition = null
@@ -633,18 +814,22 @@ async function start() {
       restart()
       return
     }
-    if (code === 'KeyF' && !paused && !e.repeat && mode !== 'demo') match.attemptDraw(0,activeInput().intent.moveZ)
-    if (code === 'KeyR' && !match.shootout && !session.drill && !paused && mode !== 'demo' && !e.repeat && world.possession.owner !== controlled) swapControlled(switcher.requestSwitch(world))
-    if (code === 'Escape' && !e.repeat) setPaused(!paused)
+    if (code === 'KeyF' && !paused && !e.repeat && mode !== 'demo') deed({ do: 'draw', side: Math.sign(activeInput().intent.moveZ) as -1 | 0 | 1 })
+    if (code === 'KeyR' && !match.shootout && !session.drill && !paused && mode !== 'demo' && !e.repeat && world.possession.owner !== controlled) deed({ do: 'switch' })
+    if (code === 'Escape' && !e.repeat) askPause(!paused)
     const pull = code === 'F9' ? 0 : code === 'F10' && mode === '2p' ? 1 : -1
     if (!e.repeat && pull !== -1 && !match.shootout && !match.isOvertime() && mode !== 'demo' && !session.drill && !paused) {
       e.preventDefault()
-      const brain = goalieBrains[pull]!
-      session.pull(pull as 0 | 1,brain.enabled)
-      showBanner(brain.enabled ? 'GOALIE RETURNS' : 'GOALIE PULLED', 1.6)
-      if (!brain.enabled) voice.say('pulled', facts(pull as 0 | 1))
+      if (pull) pullGoalie(1)
+      else deed({ do: 'pull' })
     }
   })
+  function pullGoalie(team: 0 | 1) {
+    const brain = goalieBrains[team]
+    session.pull(team,brain.enabled)
+    showBanner(brain.enabled ? 'GOALIE RETURNS' : 'GOALIE PULLED', 1.6)
+    if (!brain.enabled) voice.say('pulled', facts(team))
+  }
 
   const engine = new Engine()
 
@@ -762,7 +947,7 @@ async function start() {
     replayed = true
     const goal = goals.at(-1)
     if (goal && !match.shootout) goal.clip ??= recorder.keep()
-    if (!preferences.replays || orbit || session.drill || !document.querySelector('#menu.hidden')) return
+    if (!preferences.replays || orbit || online || session.drill || !document.querySelector('#menu.hidden')) return
     if (!director.start(match.attackDirOf(goalBy), camera, recorder)) return
     replayTag.querySelector('b')!.textContent = 'REPLAY'
     replayNote.textContent = 'Press any key to skip'
@@ -823,18 +1008,18 @@ async function start() {
   // ---- P1 aim resolution: mouse scheme aims at the cursor, classic scheme
   // auto-aims (open goal corner for shots, most-open teammate for passes)
   const shotAim = () => {
-    if (scheme === 'classic') return autoShotTarget(controlled, match.attackDirOf(0),
-      world.blockers.has(goalies[1]) ? goalies[1] : undefined,world.puck.pos)
+    if (scheme === 'classic') return autoShotTarget(controlled, match.attackDirOf(me),
+      world.blockers.has(goalies[1 - me]!) ? goalies[1 - me]! : undefined,world.puck.pos)
     const i = input.intent
     return { x: i.aimX, z: i.aimZ }
   }
-  const eligibleMates = () => session.drill ? teamSkaters[0].filter(b => world.skaters.includes(b)) : teamSkaters[0]
+  const eligibleMates = () => session.drill ? teamSkaters[me].filter(b => world.skaters.includes(b)) : teamSkaters[me]
   const passAim = () => {
     if (scheme === 'classic') {
       const best =
-        pickOpenMate(controlled, eligibleMates(), teamSkaters[1], match.attackDirOf(0), 0) ??
-        pickOpenMate(controlled, eligibleMates(), [], match.attackDirOf(0), 0)
-      return best ? leadPoint(best) : autoShotTarget(controlled, match.attackDirOf(0))
+        pickOpenMate(controlled, eligibleMates(), teamSkaters[1 - me]!, match.attackDirOf(me), 0) ??
+        pickOpenMate(controlled, eligibleMates(), [], match.attackDirOf(me), 0)
+      return best ? leadPoint(best) : autoShotTarget(controlled, match.attackDirOf(me))
     }
     const i = input.intent
     return { x: i.aimX, z: i.aimZ }
@@ -846,8 +1031,8 @@ async function start() {
   const passReceiver = (): SkaterBody | null => {
     if (scheme === 'classic') {
       return (
-        pickOpenMate(controlled, eligibleMates(), teamSkaters[1], match.attackDirOf(0), 0) ??
-        pickOpenMate(controlled, eligibleMates(), [], match.attackDirOf(0), 0)
+        pickOpenMate(controlled, eligibleMates(), teamSkaters[1 - me]!, match.attackDirOf(me), 0) ??
+        pickOpenMate(controlled, eligibleMates(), [], match.attackDirOf(me), 0)
       )
     }
     const i = input.intent
@@ -887,7 +1072,7 @@ async function start() {
   }
 
   const swapControlled = (next: SkaterBody) => {
-    if (next === controlled) return
+    if (next === controlled || guest()) return // the host chooses the guest's player
     if (world.intents.has(controlled)) world.intents.set(controlled, emptyIntent())
     world.intents.set(next, activeInput().intent)
     controlled = next
@@ -898,14 +1083,38 @@ async function start() {
   // keyboard movement is screen-space; rotate into world space when the
   // camera view is rotated (vertical NHL cam). Mouse aim needs no remap —
   // it raycasts through the camera.
-  const p1ViewYaw = () => (orbit ? 0 : follow.viewYaw(match.defendsOf(0)))
-  function releaseInput(body: SkaterBody, team: 0|1, x:number, z:number, charge:number, buffer = queued) {
+  const p1ViewYaw = () => (orbit ? 0 : follow.viewYaw(match.defendsOf(me)))
+  function releaseInput(body: SkaterBody, team: 0|1, x:number, z:number, charge:number, buffer = queued, style = world.intents.get(body)?.shotStyle) {
     if (world.passTarget && teamSkaters[team].includes(world.passTarget)) {
       buffer.arm(world.passTarget,x,z)
       return
     }
-    const kind = world.intents.get(body)?.shotStyle ?? chargedKind(charge)
+    const kind = style ?? chargedKind(charge)
     world.prepare(body,kind,x,z,charge,setup.assist.checked,kind==='slap'?charge*FULL_CHARGE_SECONDS:0)
+  }
+
+  // One action of a person: done here, or sent to the host by a guest.
+  function deed(d: Deed, buffer = queued) {
+    if (guest()) online!.link.send({ type: 'deed', ...d })
+    else perform(0, controlled, d, buffer)
+  }
+  function perform(team: 0 | 1, body: SkaterBody, d: Deed, buffer = queued) {
+    switch (d.do) {
+      case 'release': return releaseInput(body, team, d.x, d.z, d.charge, buffer, d.style)
+      case 'pass': {
+        const mate = roster[d.to]
+        // no teammate that way: dump the puck to that point
+        if (mate && mate !== body && teamSkaters[team].includes(mate)) world.passTo(body, mate, d.style)
+        else world.pass(body, d.x, d.z)
+        return
+      }
+      case 'poke': return void world.pokeCheck(body)
+      case 'check': return void world.bodyCheck(body)
+      case 'deke': return void (d.side && world.deke(body, d.side))
+      case 'draw': return void match.attemptDraw(team, d.side)
+      case 'pull': return pullGoalie(team)
+      case 'switch': if (!team) swapControlled(switcher.requestSwitch(world))
+    }
   }
 
   // whether player one last used the controller, for aiming and hints
@@ -914,24 +1123,24 @@ async function start() {
 
   const updateP1 = (dt: number) => {
     if (mode === 'demo') return
-    classic.hasPuck = world.possession.owner === controlled || !!(world.passTarget && teamSkaters[0].includes(world.passTarget))
+    classic.hasPuck = world.possession.owner === controlled || !!(world.passTarget && teamSkaters[me].includes(world.passTarget))
     const active = activeInput()
     active.update(dt)
     rotateMove(active.intent, p1ViewYaw())
 
     if (match.shootout && match.phase==='play') {
-      if (match.shootout.team!==0) {
+      if (match.shootout.team!==me) {
         active.consumeCharge()
         pad.cancelShot()
         return
       }
-      swapControlled(teamSkaters[0][0]!)
+      swapControlled(teamSkaters[me][0]!)
     } else if (session.drill) {
       const owner = world.possession.owner
-      if (owner && teamSkaters[0].includes(owner)) swapControlled(owner)
+      if (owner && teamSkaters[me].includes(owner)) swapControlled(owner)
     } else swapControlled(switcher.update(world, dt, !!(active.intent.moveX || active.intent.moveZ || (mode !== '2p' && (pad.intent.moveX || pad.intent.moveZ)))))
     if (!match.shootout && !session.drill && scheme === 'classic' && classic.switchRequested) {
-      swapControlled(switcher.requestSwitch(world))
+      deed({ do: 'switch' })
     }
 
     const i = active.intent
@@ -944,8 +1153,8 @@ async function start() {
       if (pad.connected) {
         const stick = pad.intent
         if (stick.moveX || stick.moveZ || stick.shootHeld || stick.passPressed || stick.trackPuck) padInUse = true
-        if (pad.switchRequested && !match.shootout && !session.drill && world.possession.owner !== controlled) swapControlled(switcher.requestSwitch(world))
-        if (stick.passPressed && match.phase === 'faceoff') match.attemptDraw(0, stick.moveZ)
+        if (pad.switchRequested && !match.shootout && !session.drill && world.possession.owner !== controlled) deed({ do: 'switch' })
+        if (stick.passPressed && match.phase === 'faceoff') deed({ do: 'draw', side: Math.sign(stick.moveZ) as -1 | 0 | 1 })
         i.trackPuck ||= stick.trackPuck
         i.pokePressed ||= stick.pokePressed
         i.checkPressed ||= stick.checkPressed
@@ -957,15 +1166,11 @@ async function start() {
         }
         if (pad.released) {
           const charge = pad.consumeCharge()
-          const style = i.shotStyle
-          i.shotStyle = stick.shotStyle
-          releaseInput(controlled,0,stick.aimX,stick.aimZ,charge,padQueue)
-          i.shotStyle = style
+          deed({ do: 'release', x: stick.aimX, z: stick.aimZ, charge, style: stick.shotStyle }, padQueue)
         }
         if (stick.passPressed && !match.shootout) {
           const mate = coneReceiver(controlled, eligibleMates(), stick.aimX, stick.aimZ)
-          if (mate) world.passTo(controlled, mate, stick.passStyle)
-          else world.pass(controlled, stick.aimX, stick.aimZ)
+          deed({ do: 'pass', x: stick.aimX, z: stick.aimZ, to: mate ? roster.indexOf(mate) : -1, style: stick.passStyle ?? 'direct' })
         }
       }
     }
@@ -981,46 +1186,52 @@ async function start() {
     if (active.released) {
       const charge = active.consumeCharge()
       const t = shotAim()
-      releaseInput(controlled,0,t.x,t.z,charge)
+      deed({ do: 'release', x: t.x, z: t.z, charge, style: i.shotStyle })
     }
 
     if (i.passPressed && !match.shootout) {
       const receiver = passReceiver()
-      if (receiver) world.passTo(controlled, receiver, i.passStyle)
-      else {
-        // no teammate that way: dump the puck to the cursor point
-        const t = passAim()
-        world.pass(controlled, t.x, t.z)
-      }
+      const t = receiver ? leadPoint(receiver) : passAim()
+      deed({ do: 'pass', x: t.x, z: t.z, to: receiver ? roster.indexOf(receiver) : -1, style: i.passStyle ?? 'direct' })
     }
     if (i.wristShotPressed) {
       const t = shotAim()
-      releaseInput(controlled,0,t.x,t.z,0)
+      deed({ do: 'release', x: t.x, z: t.z, charge: 0, style: i.shotStyle })
     }
-    if (i.pokePressed) {
-      world.pokeCheck(controlled)
-    }
-    if (i.checkPressed) world.bodyCheck(controlled)
-    if (i.dekeDir !== 0) world.deke(controlled, i.dekeDir)
+    if (i.pokePressed) deed({ do: 'poke' })
+    if (i.checkPressed) deed({ do: 'check' })
+    if (i.dekeDir !== 0) deed({ do: 'deke', side: i.dekeDir })
   }
 
   session.onButterfly = g => act(g,anim=>anim.playButterfly())
   session.afterPhysics = (stepDt, playing) => {
     queued.step(stepDt,world,playing)
     padQueue.step(stepDt,world,playing)
+    padQueue2.step(stepDt,world,playing)
   }
 
+  let held = 0 // counts the guest's control messages
   function stepSim(dt: number) {
     if (paused || director.active || show.active) return
+    if (guest()) {
+      updateP1(dt)
+      if (++held % 2) return
+      const i = activeInput().intent
+      const aim = padInUse ? pad.intent : i
+      online!.link.sendState(writeHeld({ moveX: i.moveX, moveZ: i.moveZ, aimX: aim.aimX, aimZ: aim.aimZ, sprint: i.sprint,
+        track: !!i.trackPuck, stick: i.stickAim !== undefined, charge: Math.max(activeInput().shootCharge, pad.shootCharge) }, held))
+      return
+    }
     if (!teamSkaters[0].includes(controlled)) swapControlled(switcher.reset())
     if (!teamSkaters[1].includes(controlled2)) {
       if (world.intents.has(controlled2)) world.intents.set(controlled2,emptyIntent())
       controlled2 = switcher2.reset()
-      if (mode === '2p') world.intents.set(controlled2,pad.intent)
+      if (twoPeople()) world.intents.set(controlled2,mode === '2p' ? pad.intent : remote.intent)
     }
     updateP1(dt)
     updateP2(dt)
-    session.step(dt, mode === 'demo' ? null : controlled, mode === '2p' ? controlled2 : null)
+    updateRemote(dt)
+    session.step(dt, mode === 'demo' ? null : controlled, twoPeople() ? controlled2 : null)
     if (match.phase === 'play' || match.phase === 'goal') recorder.record(dt, world)
   }
 
@@ -1074,7 +1285,31 @@ async function start() {
 
   }
 
+  // the other person online drives team 1
+  function updateRemote(dt: number) {
+    if (!online?.host) return
+    const deeds = remote.deeds.splice(0)
+    const i = remote.intent
+    // nothing heard for a while: stop instead of skating on
+    if (performance.now() - remote.at > 700) i.moveX = i.moveZ = remote.charge = 0
+    if (match.shootout && (match.phase !== 'play' || match.shootout.team !== 1)) return
+    const next = match.shootout ? teamSkaters[1][0]! : deeds.some(d => d.do === 'switch') && world.possession.owner !== controlled2
+      ? switcher2.requestSwitch(world) : switcher2.update(world, dt, !!(i.moveX || i.moveZ))
+    if (next !== controlled2) {
+      world.intents.set(controlled2, emptyIntent())
+      world.intents.set(next, i)
+      controlled2 = next
+    }
+    i.facing = i.trackPuck ? Math.atan2(world.puck.pos.z - controlled2.pos.z, world.puck.pos.x - controlled2.pos.x) : undefined
+    i.stickAim = i.trackPuck && remote.aimed ? Math.atan2(i.aimZ - controlled2.pos.z, i.aimX - controlled2.pos.x) : undefined
+    for (const d of deeds) {
+      if (d.do === 'draw' ? match.phase === 'faceoff' : d.do === 'pull' ? !match.shootout && !match.isOvertime() : match.phase === 'play' && !(match.shootout && d.do === 'pass'))
+        perform(1, controlled2, d, padQueue2)
+    }
+  }
+
   function visibilityChanged() {
+    if (document.hidden && online && !paused) askPause(true)
     lastTime = performance.now()
     engine.setHidden(document.hidden)
   }
@@ -1129,7 +1364,7 @@ async function start() {
         !world.blockers.has(body) && (body === match.scorer || session.elapsed - goalAt > 0.5)
       visual.charge = world.possession.owner !== body ? 0 :
         body === controlled && mode !== 'demo' ? Math.max(activeInput().shootCharge, pad.shootCharge) :
-        body === controlled2 && mode === '2p' ? pad.shootCharge : 0
+        body === controlled2 && mode === '2p' ? pad.shootCharge : body === controlled2 && online?.host ? remote.charge : 0
       visual.setDistance(visual.group.position.distanceTo(camera.position) / playerDetail)
       visual.sync(body, alpha, dt, puckShown, world.possession.owner === body)
       if (boxed) visual.group.position.y = 0.18 // floor of the penalty box
@@ -1173,7 +1408,7 @@ async function start() {
 
   function aimCamera(dt: number) {
     if (director.active || show.active) return
-    follow.update(dt, mode === 'demo' || !world.skaters.includes(controlled) ? puckMesh.position : visuals.get(controlled)!.group.position, puckMesh.position, match.defendsOf(0), world.puck.vel, world.passTarget?.pos)
+    follow.update(dt, mode === 'demo' || !world.skaters.includes(controlled) ? puckMesh.position : visuals.get(controlled)!.group.position, puckMesh.position, match.defendsOf(me), world.puck.vel, world.passTarget?.pos)
   }
 
   // Shaders are built when something is first drawn, which would stall the match
@@ -1198,6 +1433,17 @@ async function start() {
     }
   }
 
+  relay(world, 'onRelease', 'release')
+  relay(world, 'onReceive', 'receive')
+  relay(world, 'onPoke', 'poke')
+  relay(world, 'onCheck', 'check')
+  relay(world, 'onStumble', 'stumble')
+  relay(world, 'onAction', 'action')
+  relay(world.puck, 'onMesh', 'mesh')
+  relay(world.puck, 'onPost', 'post')
+  relay(world.puck, 'onBoardHit', 'board')
+  relay(match, 'onEvent', 'match')
+  relay(session, 'onButterfly', 'butterfly')
   renderer.setAnimationLoop(() => {
     if (document.hidden) return
     navigatePad()
@@ -1208,9 +1454,9 @@ async function start() {
     lastTime = now
     const stepStart = trace ? performance.now() : 0
     const alpha = paused || manualClock ? 1 : engine.advance(elapsed, stepSim)
-
-
-
+    // the picture belongs to the last full step, a little before now
+    sendPicture((now - (paused || manualClock ? 0 : alpha * Engine.STEP * 1000)) / 1000)
+    showPicture(dt, now / 1000)
     const cpuMs = trace ? performance.now()-stepStart : 0
     if (!director.active) response.update(dt)
     crowd.setTime(preferences.reduced?0:session.elapsed + replayClock)
@@ -1287,6 +1533,8 @@ async function start() {
     // start or advance a scene before or after the match
     show(scene?: ShowScene, seconds?: number): { active: boolean, shown: number, players: number }
     said(): string
+    // the two steered players online, as places in the list of all players
+    online(): { me: 0 | 1, mine: number, other: number, paused: boolean, delay: number } | null
     // let the show lights run without the frame clock
     lights(seconds: number): number
     foul(team: 0 | 1): void
@@ -1328,14 +1576,15 @@ async function start() {
       return { active: show.active, shown: show.shown, players: cast.filter(v => v.group.visible).length }
     },
     said: () => voice.last,
+    online: () => online && { me, mine: roster.indexOf(controlled), other: roster.indexOf(controlled2), paused, delay: online.line.delay },
     lights: seconds => {
       for (let left = seconds; left > 0; left -= 1 / 60) lightShow.update(1 / 60)
       return lightShow.dim
     },
     foul: team => match.foul('TRIPPING', teamSkaters[team].at(-1)!),
     seed,
-    player: (index = teamSkaters[0].indexOf(controlled)) => {
-      const body = teamSkaters[0][index]!
+    player: (index = teamSkaters[me].indexOf(controlled)) => {
+      const body = teamSkaters[me][index] ?? controlled // sent off
       return { x: body.pos.x, z: body.pos.z, index }
     },
     // post-rotation P1 move intent (camera-view input remap verification)
@@ -1346,13 +1595,15 @@ async function start() {
     advance: (seconds: number) => {
       endShow()
       endReplay()
-      if (paused) return // pause menu freezes the sim, same as the RAF loop
+      if (paused) return sendPicture(performance.now() / 1000) // pause menu freezes the sim, same as the RAF loop
       const stepDt = Engine.STEP
       const steps = Math.round(seconds / stepDt)
       for (let i = 0; i < steps; i++) {
         if (paused) break
         stepSim(stepDt)
       }
+      sendPicture(performance.now() / 1000)
+      showPicture(seconds, performance.now() / 1000)
       updateScoreboard()
     },
     match: () => ({

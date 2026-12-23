@@ -10,6 +10,7 @@ import { PlayerVisual } from '../../src/players/playerVisual'
 import { SkaterBody } from '../../src/physics/skaterBody'
 import { clubs } from '../../src/ui/exhibition'
 import { PUCK } from '../../src/config'
+import { HEAD_COUNT, headLook, lookOf } from '../../src/players/looks'
 
 const q = new URLSearchParams(location.search)
 const list = (key: string, fallback: string) => (q.get(key) ?? fallback).split(',')
@@ -22,7 +23,7 @@ const mark = (name: string) => marks.push([name, performance.now()])
 const { renderer } = await createRenderer(document.getElementById('app')!, q.has('webgl') ? 'WebGL2' : 'Auto')
 mark('renderer')
 const scene = new Scene()
-const key = setupLighting(scene, q.has('fullenv') ? 1024 : 256)
+const { key } = setupLighting(scene, q.has('fullenv') ? 1024 : 256)
 scene.background = new Color(0x39424e)
 key.shadow.mapSize.setScalar(1024)
 const reach = poses.length * spacing / 2 + 2
@@ -40,6 +41,9 @@ poses.forEach((entry, i) => {
   const keeper = pose === 'goalie' || pose === 'butterfly' || pose === 'goalierest'
   const c = clubs[club[i % club.length]!]!
   const visual = new PlayerVisual({ jersey: c.jersey, pants: c.pants, accent: c.accent, skin: 0xd9a37e }, keeper, models, [19, 12, 88, 4, 27, 31][i % 6]!, c.name)
+  visual.setClub(c.name, c, c.roster[i % 7]!.name)
+  // &heads=0 shows the heads in order from 0, whoever the player is
+  if (q.has('heads')) visual.wear({ ...lookOf(c.name, c.roster[i % 7]!.name), ...headLook((i + Number(q.get('heads'))) % HEAD_COUNT) })
   const body = new SkaterBody()
   const view = q.get('view') ?? 'front'
   // camera looks along -z; heading +90° faces it

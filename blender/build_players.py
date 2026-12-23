@@ -44,6 +44,25 @@ MALE = [
 ]
 
 
+def both(name, amount):
+    return [(f'l-{name}', amount), (f'r-{name}', amount)]
+
+
+# The heads a skater can have: face shape, beard and hair at the neck. The
+# look of each player is picked in src/players/looks.ts, which knows the count.
+BODY = MALE[1:]
+HEADS = [
+    dict(shape=MALE, beard=None),
+    dict(shape=[*MALE, ('head-square', .8), ('chin-width-incr', .7), ('nose-hump-incr', .9), ('chin-cleft-incr', .6)], beard='full'),
+    dict(shape=[('african-male-young', 1), *BODY, ('chin-prominent-incr', .3)], beard='goatee'),
+    dict(shape=[('asian-male-young', 1), *BODY, *both('cheek-bones-incr', .5)], beard=None, flow=True),
+    dict(shape=[*MALE, ('head-oval', .9), ('nose-scale-vert-incr', .5), ('chin-height-incr', .5), *both('cheek-volume-decr', .8)], beard='long', flow=True),
+    dict(shape=[*MALE, ('head-round', .9), ('nose-point-up', .6), ('nose-curve-concave', .5), *both('cheek-volume-incr', .7), ('chin-height-decr', .4)], beard=None, flow=True),
+    dict(shape=[('african-male-young', .5), ('caucasian-male-young', .5), *BODY, ('head-rectangular', .7), ('nose-width2-incr', .5), ('mouth-lowerlip-volume-incr', .5)], beard='full'),
+    dict(shape=[*MALE, ('head-triangular', .7), ('nose-volume-incr', .7), ('mouth-scale-horiz-incr', .6), ('chin-prominent-incr', .7)], beard='moustache'),
+]
+
+
 def load_body(shape=MALE):
     verts, faces, group = [], [], ''
     for line in open(SRC / 'base.obj'):
@@ -237,7 +256,8 @@ def smoothstep(a, b, x):
 class Part:
     """One piece of equipment. `uv` maps (verts, face normals, faces) to loops."""
 
-    def __init__(self, geo, budget, swatch=None, bone=None, uv=None, mat='kit', angle=40, only=None, weights=None):
+    def __init__(self, geo, budget, swatch=None, bone=None, uv=None, mat='kit', angle=40, only=None, weights=None, choice=''):
+        self.choice = choice
         self.v, self.f = geo if mat == 'glass' or weights == 'body' else outward(*geo)
         self.budget, self.swatch, self.bone, self.uv = budget, swatch, bone, uv
         self.mat, self.angle, self.only, self.weights = mat, angle, only, weights
@@ -316,24 +336,78 @@ class Player:
 
     # ---- head: real face, everything below the collar is dropped
     def head(self):
+        if self.goalie:
+            return self.face(self.v, '')
+        flat, _, _ = load_body()
+        for i, look in enumerate(HEADS):
+            v = self.v + load_body(look['shape'])[0] - flat
+            eyes = [i for f in self.groups['helper-l-eye'] for i in f]
+            v[:, 1:] += self.eye[1:] - v[eyes].mean(0)[1:]
+            # only the face differs: the crown and the ears stay in the helmet
+            dz, back = self.v[:, 2] - self.eye[2], self.v[:, 1] - self.eye[1]
+            keep = np.maximum(smoothstep(0.034, 0.055, dz), smoothstep(0.045, 0.075, back))[:, None]
+            v = v * (1 - keep) + self.v * keep
+            self.face(v, f'head{i}', look)
+
+    def beard(self, v, faces, look, choice):
+        """Hair grown out of the face itself, thinning to nothing at its edge."""
+        x, back, dz = (self.v - self.eye * [0, 1, 1]).T
+        x = np.abs(x)
+        # distance below the line from the sideburn to the corner of the mouth
+        cheek = np.interp(x, [0, 0.026, 0.05, 0.066, 0.08], [-0.052, -0.054, -0.047, -0.022, 0.0]) - dz
+        mouth = 1 - smoothstep(0.75, 1.1, np.hypot(x / 0.027, (dz + 0.067) / 0.0105))
+        front = 1 - smoothstep(0.085, 0.105, back)
+        lip = 1 - smoothstep(0.7, 1.15, np.hypot(x / 0.034, (dz + 0.052 + 9 * x ** 2) / 0.0075))
+        chin = 1 - smoothstep(0.7, 1.1, np.hypot(x / 0.031, (dz + 0.099) / 0.026))
+        full = smoothstep(0, 0.012, cheek) * smoothstep(-0.150, -0.122, dz) * front * (1 - mouth)
+        grow = dict(full=(full, 0.0075), long=(full, 0.0115), goatee=(np.maximum(chin * (1 - mouth), lip), 0.0065), moustache=(lip, 0.0075)).get(look.get('beard'))
+        flow = smoothstep(0.112, 0.128, back) * smoothstep(-0.105, -0.09, dz) * smoothstep(-0.02, -0.035, dz)
+        for mask, depth, down in filter(None, [
+                grow and (*grow, 0.028 if look['beard'] == 'long' else 0.004), look.get('flow') and (flow, 0.02, 0.012)]):
+            pick = [q for q in faces if mask[q].max() > 0.02]
+            used = sorted({i for q in pick for i in q})
+            ix = {i: k for k, i in enumerate(used)}
+            m = to_mesh(v[used], [[ix[i] for i in q] for q in pick])
+            n = np.array([p.normal for p in m.vertices])
+            k = mask[used]
+            out = v[used] + n * (depth * k ** 0.6 - 0.0012)[:, None]
+            # the tip of the chin carries the longest hair
+            tip = k * smoothstep(-0.075, -0.115, dz[used]) * (1 - smoothstep(0.02, 0.06, x[used])) if down != 0.012 else k
+            out[:, 2] -= tip * down
+            geo = modified(out, [[ix[i] for i in q] for q in pick], ('SUBSURF', dict(levels=1)), ('SOLIDIFY', dict(thickness=0.003, offset=-1)))
+            # clumps
+            p, f = geo
+            fine = np.sin(p[:, 0] * 900 + 2 * np.sin(p[:, 2] * 160)) * np.sin(p[:, 2] * 260 + p[:, 0] * 90)
+            p[:, 1] -= 0.0011 * fine
+            self.add((p, f), 620, 'hair', 'Head', choice=choice, only=(0, 1), angle=180)
+
+    def face(self, body, choice, look={}):
         cut = self.J('Neck')[2] - 0.055
         f = [q for q in self.groups['body'] if self.v[q, 2].min() > cut and abs(self.v[q, 0]).max() < 0.13]
         f += self.groups['helper-l-eye'] + self.groups['helper-r-eye']
         used = sorted({i for q in f for i in q})
         ix = {i: k for k, i in enumerate(used)}
-        v = self.v[used]
+        v = body[used]
         eye = self.eye
+        # painted eyes and lips sit at the same place for every face shape
+        near = lambda dz: self.body[np.argmin(np.abs(self.v[self.body, 0]) * 4 + np.abs(self.v[self.body, 2] - eye[2] - dz) + self.v[self.body, 1])]
+        lips = near(-0.067)
+        wide = eye[0] / body[sorted({i for f in self.groups['helper-l-eye'] for i in f}), 0].mean()
+        low = (self.v[lips, 2] - eye[2]) / (body[lips, 2] - eye[2])
 
         def uv(p, n):
             # KIT: face tile in the upper right quarter
-            u = 0.5 + p[:, 0] / FACE_SPAN
-            t = 0.5 + (p[:, 2] - eye[2]) / FACE_SPAN
+            dz = p[:, 2] - eye[2]
+            u = 0.5 + p[:, 0] * wide / FACE_SPAN
+            t = 0.5 + np.where(dz < 0, dz * low, dz) / FACE_SPAN
             return np.stack([0.5 + 0.5 * np.clip(u, 0.02, 0.98), 0.5 + 0.5 * np.clip(t, 0.02, 0.98)], 1)
 
-        self.add((v, [[ix[i] for i in q] for q in f]), 1500 if self.goalie else 3000, uv=uv, weights='body', angle=180)
+        self.add((v, [[ix[i] for i in q] for q in f]), 1500 if self.goalie else 2900, uv=uv, weights='body', angle=180, choice=choice)
+        if look:
+            self.beard(body, f, look, choice)
 
     # ---- helmet, visor / goalie mask
-    def shell(self, grow, rim, rows=11, n=36, ridge=0.006):
+    def shell(self, grow, rim, rows=11, n=36, ridge=0.006, spine=0.0):
         top = self.v[self.body, 2].max() + 0.022 + grow
         c = np.array([0, self.eye[1] + 0.088, self.eye[2] + 0.012])
         az = np.linspace(0, 2 * math.pi, n, endpoint=False)
@@ -354,6 +428,8 @@ class Player:
             # two raised crown ridges and a side crease give the shell its shape
             bump = ridge * np.exp(-((np.abs(x) - 0.038) / 0.012) ** 2) * (1 - t) ** 0.4
             bump += 0.5 * ridge * smoothstep(0.55, 0.62, t) * (np.cos(az) < 0.75)
+            # raised centre rail that runs over the crown to the back
+            bump += spine * np.exp(-(x / 0.024) ** 4) * (np.cos(az) < 0.9) * (1 - 0.6 * t)
             k = 1 + bump / 0.1
             rings.append(np.stack([c[0] + x * k, c[1] + y * k, np.broadcast_to(z, n) + bump], 1))
         last = rings[-1]
@@ -380,15 +456,25 @@ class Player:
             self.add(box((0, c[1] - 0.098, ez - 0.165), (0.12, 0.012, 0.07)), 60, 'dark', 'Head')
             return
         rim = lambda a: ez + np.interp(np.cos(a), [-1, -0.45, 0.05, 0.3, 0.6, 1], [-0.05, -0.05, -0.052, 0.0, 0.05, 0.053])
-        geo, c = self.shell(0.0, rim)
-        v, f = geo
-        self.add((v, f + [list(range(36))]), 1700, 'shell', 'Head')
-        vents = []
-        for side in (-1, 1):
-            for k, y in enumerate((-0.055, -0.01, 0.035)):
-                vents.append(box((side * 0.019, c[1] + y, self.v[self.body, 2].max() + 0.017 - abs(y + 0.01) * 0.22), (0.012, 0.03, 0.012)))
-            vents.append(box((side * 0.092, c[1] + 0.005, ez - 0.012), (0.006, 0.036, 0.046)))
-        self.add(join(vents), 260, 'dark', 'Head', only=(0, 1))
+        top = self.v[self.body, 2].max()
+        for style in (0, 1):
+            choice = f'helmet{style}'
+            geo, c = self.shell(0.0, rim) if style == 0 else self.shell(0.003, rim, n=40, ridge=-0.004, spine=0.009)
+            v, f = geo
+            self.add((v, f + [list(range(40 if style else 36))]), 1700, 'shell', 'Head', choice=choice)
+            vents = []
+            for side in (-1, 1):
+                if style == 0:
+                    for y in (-0.055, -0.01, 0.035):
+                        vents.append(box((side * 0.019, c[1] + y, top + 0.017 - abs(y + 0.01) * 0.22), (0.012, 0.03, 0.012)))
+                else:
+                    # three long slots along each side
+                    for k, z in enumerate((0.066, 0.083, 0.1)):
+                        a = math.asin(min(1, (z - 0.02) / 0.13))
+                        vents.append(box((side * (0.0915 * math.cos(a) - 0.0045), c[1] + 0.012 + 0.012 * k, ez + z - 0.004), (0.02, 0.058 - 0.006 * k, 0.0075)))
+                    vents.append(box((side * 0.03, c[1] + 0.106, ez + 0.05), (0.02, 0.016, 0.034)))
+                vents.append(box((side * (0.092 + 0.003 * style), c[1] + 0.005, ez - 0.012), (0.006, 0.036, 0.046)))
+            self.add(join(vents), 260, 'dark', 'Head', only=(0, 1), choice=choice)
         # visor: curved polycarbonate shield from brow to nose
         az = np.linspace(-1.28, 1.28, 17)
         rows = []
@@ -406,12 +492,15 @@ class Player:
 
     # ---- jersey over shoulder and elbow pads
     def jersey(self):
-        g = self.goalie
+        self.sweater('', 1.14 if self.goalie else 1.0, 1.1 if self.goalie else 1.0, 0.0)
+        if not self.goalie:
+            self.sweater('broad', 1.075, 1.07, 2.1) # heavier players
+
+    def sweater(self, choice, wide, sleeves, phase):
         sh, el, wr = self.J('LeftArm'), self.J('LeftForeArm'), self.J('LeftHand')
         hip = self.J('Hips')[2]
         X, Y = np.array([1, 0, 0.0]), np.array([0, 1.0, 0])
         cy = 0.01
-        wide = 1.14 if g else 1.0
         top = sh[2]
         torso = [(hip - 0.165, 0.25, 0.192, 0.0), (hip - 0.15, 0.262, 0.204, 0.0), (hip - 0.02, 0.256, 0.2, 0.0),
                  (hip + 0.12, 0.25, 0.19, 0.0), (hip + 0.26, 0.264, 0.192, -0.004), (top - 0.09, 0.29, 0.19, 0.0),
@@ -425,8 +514,7 @@ class Player:
             sleeve = [(L(sh, el, -0.2), .112, .112), (L(sh, el, .1), .122, .122), (L(sh, el, .45), .106, .108),
                       (L(sh, el, .8), .096, .1), (L(el, wr, .05), .1, .104), (L(el, wr, .35), .089, .093),
                       (L(el, wr, .66), .078, .081), (L(el, wr, .82), .073, .076)]
-            k = 1.1 if g else 1.0
-            parts.append(self.sided(loft([ring(c, Y, Z, a * k, b * k, 18, 2.2) for c, a, b in sleeve]), side))
+            parts.append(self.sided(loft([ring(c, Y, Z, a * sleeves, b * sleeves, 18, 2.2) for c, a, b in sleeve]), side))
         v, f = weld(parts, 0.013, 14)
         # broad drape in the geometry, fine folds come from the normal map
         x, y, z = v.T
@@ -434,9 +522,18 @@ class Player:
         arm = smoothstep(0.24, 0.32, r)
         hem = (1 - arm) * smoothstep(hip + 0.22, hip - 0.12, z)
         a = np.arctan2(y, x)
-        d = hem * 0.010 * (np.sin(a * 7 + 1.3 * np.sin(a * 2)) + 0.5 * np.sin(a * 13 + z * 9))
-        d += (1 - arm) * 0.004 * np.sin(z * 34 + 3 * np.sin(x * 9) + 5 * y)
-        d += arm * 0.005 * np.sin(r * 62 + 2.2 * np.sin(np.arctan2(z - sh[2], y) * 2))
+        d = hem * 0.012 * (np.sin(a * 7 + phase + 1.3 * np.sin(a * 2 + phase)) + 0.5 * np.sin(a * 13 + z * 9))
+        d += (1 - arm) * 0.004 * np.sin(z * 34 + phase + 3 * np.sin(x * 9) + 5 * y)
+        around = np.arctan2(z - sh[2], y)
+        d += arm * 0.004 * np.sin(r * 62 + phase + 2.2 * np.sin(around * 2))
+        # cloth gathers in deep rings where the elbow bends and above the glove
+        bend = np.exp(-((r - el[0]) / 0.065) ** 2) * (0.6 - 0.4 * np.sin(around)) + 0.6 * np.exp(-((r - wr[0] + 0.09) / 0.05) ** 2)
+        d += arm * 0.007 * bend * np.sin(r * 118 + 1.6 * np.sin(around + phase))
+        # pull lines from the armpit across chest and back, and the belly that
+        # hangs over the pants
+        pit = np.hypot(r - 0.25, z - (top - 0.16))
+        d += (1 - arm) * 0.006 * np.exp(-(pit / 0.13) ** 2) * np.sin(np.arctan2(z - top + 0.16, r - 0.25) * 9 + phase)
+        d += (1 - arm) * 0.009 * np.exp(-((z - hip - 0.03) / 0.05) ** 2) * (0.6 + 0.4 * np.sin(a * 4 + phase))
         normal = np.stack([x * (1 - arm), y, (z - sh[2]) * arm], 1)
         normal /= np.linalg.norm(normal, axis=1, keepdims=True) + 1e-9
         v = v + normal * d[:, None]
@@ -448,7 +545,9 @@ class Player:
             # the back panel is mirrored so its lettering reads from behind
             return np.stack([np.where(front, u, 1 - u), np.where(front, 0.5 + t / 2, t / 2)], 1)
 
-        self.add((v, f), 5200, uv=uv, mat='jersey', weights='cloth', angle=180)
+        self.add((v, f), 5200, uv=uv, mat='jersey', weights='cloth', angle=180, choice=choice)
+        if choice:
+            return
         collar = [(math.sin(t) * 0.079, cy + 0.008 - math.cos(t) * 0.076, top + 0.102 - 0.014 * math.cos(t)) for t in np.linspace(0, 2 * math.pi, 19)]
         self.add(tube(collar, 0.011, 6), 200, 'accent', 'Spine2')
         self.add(loft([ring((0, cy + 0.012, top + h), X, Y, q, q, 16, 2) for h, q in ((0.06, 0.074), (0.112, 0.07))]), 60, 'dark', 'Spine2')
@@ -648,13 +747,16 @@ class Player:
                                 w[:, self.names.index('Hips')] += w[:, k] * 0.6
                                 w[:, k] *= 0.4
                         w = self.relax(w, v, f, (12, 5, 2)[level])
-                built.setdefault(part.mat, []).append((part, v, f, w))
+                # far away every skater has the first head and helmet
+                if level == 2 and part.choice not in ('', 'head0', 'helmet0'):
+                    continue
+                built.setdefault(part.mat if level == 2 and part.mat == 'kit' else part.choice or part.mat, []).append((part, v, f, w))
             if occluder is None:
-                solid = [(v, f) for m, rows in built.items() if m != 'glass' for _, v, f, _ in rows]
+                solid = [(v, f) for m, rows in built.items() if m in ('kit', 'jersey', 'head0', 'helmet0') for _, v, f, _ in rows]
                 ov, of = join(solid)
                 occluder = BVHTree.FromPolygons(ov.tolist(), of)
             for mat, rows in built.items():
-                report[f'L{level}_{mat}'] = self.emit(f'L{level}_{mat}', mat, rows, arm, occluder)
+                report[f'L{level}_{mat}'] = self.emit(f'L{level}_{mat}', rows[0][0].mat, rows, arm, occluder)
         self.finish(name, arm)
         print('TRIANGLES', name, json.dumps(report), 'LOD0', sum(n for k, n in report.items() if k.startswith('L0')))
 

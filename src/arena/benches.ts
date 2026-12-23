@@ -6,6 +6,7 @@ import type { ArenaModels, PlayerModels } from '../core/assets'
 import { TEAMS } from '../game/teams'
 import { buildGlbPlayer } from '../players/glbPlayer'
 import { createKit, type Kit } from '../players/kit'
+import type { Look } from '../players/looks'
 import type { Rig, RigBone } from '../players/rigMap'
 
 // PROPS: mirrored from blender/build_arena.py. Along the boards in metres.
@@ -40,33 +41,46 @@ function setPose(rig: Rig, turns: Turns) {
   }
 }
 
-// The posed skin as plain geometry in the space of the player's root.
+// The posed skin as plain geometry in the space of the player's root. Only the
+// vertices in use: the buffers also hold every other head and helmet.
 function bake(mesh: SkinnedMesh): BufferGeometry {
   const source = mesh.geometry
-  const count = source.getAttribute('position').count
+  const place = new Map<number, number>()
+  const index = Array.from(source.index!.array, i => {
+    if (!place.has(i)) place.set(i, place.size)
+    return place.get(i)!
+  })
+  const count = place.size
   const position = new Float32Array(count * 3)
   const normal = new Float32Array(count * 3)
   const p = new Vector3()
   const q = new Vector3()
   const at = source.getAttribute('position')
   const facing = source.getAttribute('normal')
-  for (let i = 0; i < count; i++) {
+  for (const [i, to] of place) {
     p.fromBufferAttribute(at, i)
     q.fromBufferAttribute(facing, i).multiplyScalar(0.01).add(p)
     mesh.applyBoneTransform(i, p)
     mesh.applyBoneTransform(i, q)
     p.applyMatrix4(mesh.matrixWorld)
     q.applyMatrix4(mesh.matrixWorld).sub(p).normalize()
-    p.toArray(position, i * 3)
-    q.toArray(normal, i * 3)
+    p.toArray(position, to * 3)
+    q.toArray(normal, to * 3)
   }
   const out = new BufferGeometry()
   out.setAttribute('position', new BufferAttribute(position, 3))
   out.setAttribute('normal', new BufferAttribute(normal, 3))
-  for (const name of ['uv', 'color']) out.setAttribute(name, source.getAttribute(name).clone())
-  out.setIndex(source.index!.clone())
+  for (const name of ['uv', 'color']) {
+    const from = source.getAttribute(name)
+    const values = new Float32Array(count * from.itemSize)
+    for (const [i, to] of place) for (let k = 0; k < from.itemSize; k++) values[to * from.itemSize + k] = from.getComponent(i, k)
+    out.setAttribute(name, new BufferAttribute(values, from.itemSize))
+  }
+  out.setIndex(index)
   return out
 }
+
+const SUBSTITUTE: Look = { head: 0, helmet: 0, skin: 0xd9a37e, hair: 0x2a1c12, eyes: 1, stubble: 0.3 }
 
 export interface Benches {
   group: Group
@@ -95,8 +109,9 @@ export function buildBenches(arena: ArenaModels | null, players: PlayerModels | 
       const [level, slot] = o.name.split('_')
       if (level === 'L1' && (slot === 'jersey' || slot === 'kit')) parts[slot].push(o as Mesh)
     })
-    const poses = [upright, leaning, turned].map(turns => {
+    const poses = [upright, leaning, turned].map((turns, i) => {
       setPose(model.rig, turns)
+      model.setLook({ ...SUBSTITUTE, head: [0, 4, 7][i]!, helmet: i % 2 })
       model.root.updateWorldMatrix(true, true)
       const baked = { jersey: parts.jersey.map(m => bake(m as SkinnedMesh)), kit: parts.kit.map(m => bake(m as SkinnedMesh)) }
       const all = [...baked.jersey, ...baked.kit]
@@ -130,7 +145,7 @@ export function buildBenches(arena: ArenaModels | null, players: PlayerModels | 
       }
     }
   }
-  const refreshClubs = () => kits.forEach((kit, i) => kit.paint(TEAMS[i]!.name, TEAMS[i]!.colors))
+  const refreshClubs = () => kits.forEach((kit, i) => kit.paint(TEAMS[i]!.name, TEAMS[i]!.colors, SUBSTITUTE))
   refreshClubs()
   return { group, refreshClubs }
 }

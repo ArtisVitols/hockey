@@ -2,7 +2,7 @@ import { confirmChange } from './navigation'
 import { drills } from '../game/practice'
 import { DISTANCE, type CameraMode } from '../render/followCamera'
 
-export type GameMode = '1p' | '2p' | 'demo' | 'practice' | 'shootout'
+export type GameMode = '1p' | '2p' | 'online' | 'demo' | 'practice' | 'shootout'
 export type ControlScheme = 'mouse' | 'classic'
 
 export interface MenuResult {
@@ -173,6 +173,7 @@ export class Menu {
         <div class="menu-start">
           <button class="big" data-mode="1p">1 PLAYER</button>
           <button class="big" data-mode="2p">2 PLAYERS <small>(P2: gamepad)</small></button>
+          <button class="big" data-action="online">PLAY ONLINE <small>(with a friend)</small></button>
           <button class="big" data-action="season">CUP &amp; SEASON</button>
           <button class="big ghost" data-mode="demo">WATCH AI DEMO</button>
         </div>

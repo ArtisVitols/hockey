@@ -27,7 +27,7 @@ const [{ renderer, status }, models] = await Promise.all([
 console.log('[lab]', JSON.stringify(status))
 renderer.setPixelRatio(1)
 const scene = new Scene()
-const key = setupLighting(scene, 256)
+const { key } = setupLighting(scene, 256)
 key.shadow.mapSize.setScalar(Number(q.get('shadow') ?? 1024))
 scene.environmentIntensity *= Number(q.get('env') ?? 1)
 key.intensity *= Number(q.get('key') ?? 1)

@@ -32,7 +32,7 @@ function activeOverlay() {
 }
 
 function controls(root:Element) {
-  return Array.from(root.querySelectorAll<HTMLElement>('button,input,select,summary'))
+  return Array.from(root.querySelectorAll<HTMLElement>('button,input,select,textarea,summary'))
     .filter(el=>!el.matches(':disabled') && el.getClientRects().length &&
       (el.matches('summary') || !el.closest('details:not([open])')))
 }

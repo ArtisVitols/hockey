@@ -1,13 +1,14 @@
 import { CanvasTexture, LinearSRGBColorSpace, MeshPhysicalMaterial, MeshStandardMaterial, SRGBColorSpace, Vector2 } from 'three'
 import type { ProceduralPlayerColors } from './proceduralPlayer'
 import { surfaceTexture } from '../core/textures'
+import { eyeColor, type Look } from './looks'
 
 // Paints the two textures used by the Blender models. The layouts mirror the
 // constants marked KIT in blender/build_players.py.
 export type KitColors = Pick<ProceduralPlayerColors, 'jersey' | 'pants' | 'accent'>
 
 // ---- palette: 4×8 swatches on the left, face tile and sock tile on the right
-const SIZE = 256
+const SIZE = 512
 const CELL = SIZE / 8
 // [colour or club key, roughness, metalness]
 const swatches: Array<[number | keyof KitColors, number, number]> = [
@@ -53,12 +54,8 @@ function surfaceMap() {
   return surface = texture
 }
 
-const skins = [0xe2b08c, 0xd9a37e, 0xc98f6a, 0xf0c4a4, 0x8d5f43, 0xe8bb98]
-const hairs = [0x2a1c12, 0x5b3d22, 0x14100d, 0x8a6236]
-
-function paintPalette(ctx: CanvasRenderingContext2D, colors: KitColors, number: number) {
-  const skin = skins[number % skins.length]!
-  const hair = hairs[number % hairs.length]!
+function paintPalette(ctx: CanvasRenderingContext2D, colors: KitColors, look: Look) {
+  const { skin, hair } = look
   swatches.forEach(([value], i) => {
     ctx.fillStyle = hex(i === 7 ? skin : i === 16 ? hair : typeof value === 'number' ? value : colors[value])
     ctx.fillRect(i % 4 * CELL, Math.floor(i / 4) * CELL, CELL, CELL)
@@ -78,17 +75,51 @@ function paintPalette(ctx: CanvasRenderingContext2D, colors: KitColors, number: 
     ctx.fill()
     ctx.globalAlpha = 1
   }
+  // uneven skin: many faint spots, the same for a person every time
+  let seed = skin ^ look.head * 7919 ^ look.stubble * 97
+  const random = () => (seed = Math.imul(seed ^ seed >>> 15, 0x2c1b3c6d) + 0x6d2b79f5 | 0, (seed >>> 0) / 4294967296)
+  for (let i = 0; i < 260; i++) blot((random() - 0.5) * 0.2, (random() - 0.6) * 0.18, 0.002 + random() * 0.006, 0.002 + random() * 0.005, shade(skin, random() < 0.5 ? 0.86 : 1.1), 0.1)
+  // light from above: shade beside the nose, under the lip and along the jaw
+  blot(0, -0.028, 0.014, 0.007, shade(skin, 0.55), 0.3)
+  blot(0, -0.079, 0.016, 0.004, shade(skin, 0.6), 0.35)
+  blot(0, -0.128, 0.07, 0.02, shade(skin, 0.6), 0.3)
+  blot(0, 0.006, 0.006, 0.022, shade(skin, 1.12), 0.25)
   for (const s of [-1, 1]) {
+    blot(s * 0.009, -0.036, 0.0042, 0.0026, shade(skin, 0.3), 0.7)
     blot(s * 0.047, -0.035, 0.02, 0.016, '#c2503f', 0.16)
     blot(s * 0.03, -0.004, 0.021, 0.013, shade(skin, 0.6), 0.35)
     blot(s * 0.0302, 0, 0.0125, 0.0066, '#dedbd5', 1)
-    blot(s * 0.0302, 0, 0.0058, 0.0058, number % 2 ? '#3d5a75' : '#4a3423', 1)
+    blot(s * 0.0302, 0, 0.0058, 0.0058, eyeColor(look), 1)
     blot(s * 0.0302, 0, 0.0028, 0.0028, '#050505', 1)
-    blot(s * 0.031, 0.021, 0.018, 0.0035, hex(hair), 0.85)
+    // upper lid
+    blot(s * 0.0302, 0.0062, 0.0135, 0.0022, shade(skin, 0.4), 0.8)
+    // brows from short strokes, thicker toward the nose
+    ctx.strokeStyle = hex(hair)
+    for (let i = 0; i < 46; i++) {
+      const t = i / 45
+      const x = 0.013 + t * 0.035
+      const y = 0.019 + 0.0045 * Math.sin(t * 2.2) - 0.003 * t + (random() - 0.5) * 0.006 * (1 - 0.6 * t)
+      ctx.globalAlpha = 0.75
+      ctx.lineWidth = 0.0012 * P
+      ctx.beginPath()
+      ctx.moveTo(cx + s * x * P, cy - y * P)
+      ctx.lineTo(cx + s * (x + 0.0045) * P, cy - (y + 0.0022) * P)
+      ctx.stroke()
+    }
+    ctx.globalAlpha = 1
   }
-  // stubble, then lips
-  blot(0, -0.088, 0.055, 0.03, hex(hair), 0.05 + number % 4 * 0.07)
-  blot(0, -0.067, 0.022, 0.005, '#a35a4c', 0.75)
+  // stubble from single hairs over a soft shade, thinner toward the cheeks
+  if (look.stubble) {
+    blot(0, -0.09, 0.058, 0.036, hex(hair), look.stubble * 0.2)
+    for (let i = 0; i < 1500 * look.stubble; i++) {
+      const a = random() * Math.PI * 2
+      const r = Math.sqrt(random())
+      blot(Math.cos(a) * r * 0.072, -0.086 + Math.sin(a) * r * 0.04, 0.0006, 0.0009, hex(hair), 0.45)
+    }
+  }
+  blot(0, -0.0645, 0.021, 0.0035, shade(skin, 0.68), 0.9)
+  blot(0, -0.0705, 0.018, 0.0042, shade(skin, 0.82), 0.9)
+  blot(0, -0.067, 0.022, 0.0011, '#3a1814', 0.8)
   // sock stripes, bottom of the tile is the ankle
   ctx.fillStyle = hex(colors.jersey)
   ctx.fillRect(half, half, half, half)
@@ -211,7 +242,7 @@ let glass: MeshPhysicalMaterial | undefined
 export interface Kit {
   materials: { kit: MeshStandardMaterial, jersey: MeshStandardMaterial, glass: MeshPhysicalMaterial }
   // `person` goes on the back, the club's initial on the front
-  paint(name: string, colors: KitColors, person?: string): void
+  paint(name: string, colors: KitColors, look: Look, person?: string): void
 }
 
 export type Official = 'referee' | 'linesman'
@@ -234,8 +265,8 @@ export function createKit(number: number, goalie: boolean, official?: Official):
   glass ??= new MeshPhysicalMaterial({ color: 0xcfe2ee, transparent: true, opacity: 0.2, roughness: 0.04, depthWrite: false })
   return {
     materials: { kit, jersey, glass },
-    paint(name, colors, person = name) {
-      paintPalette(palette.ctx, colors, number)
+    paint(name, colors, look, person = name) {
+      paintPalette(palette.ctx, colors, look)
       if (official) paintStripes(cloth.ctx, number, official === 'referee')
       else paintJersey(cloth.ctx, name, person.toUpperCase(), colors, number, goalie)
       palette.texture.needsUpdate = cloth.texture.needsUpdate = true

@@ -2,6 +2,8 @@
 import { readFileSync } from 'node:fs'
 import { expect, test } from 'vitest'
 import { detailLevel } from './glbPlayer'
+import { HEAD_COUNT, HELMETS, buildOf, lookOf } from './looks'
+import { clubs } from '../game/clubs'
 import { sampleStroke, strokeLength, windupAmount, type StrokeKind } from './stickMotion'
 
 interface Gltf {
@@ -25,13 +27,19 @@ test.each(['skater', 'goalie'])('%s has the rig, sockets and triangle budget the
   for (const bone of BONES) expect(joints).toContain('mixamorig:' + bone)
   for (const grip of ['gripLeft', 'gripRight']) expect(joints).toContain(grip)
   const triangles = [0, 0, 0]
+  // of the heads, helmets and jerseys only one each is drawn
+  const choices = new Map<string, number>()
   for (const mesh of doc.meshes) {
     const [level, slot] = mesh.name.split('_')
-    expect(['kit', 'jersey', 'glass']).toContain(slot)
+    const kind = slot!.replace(/\d$/, '').replace('broad', 'jersey')
+    expect(['kit', 'jersey', 'glass', 'head', 'helmet']).toContain(kind)
     expect(mesh.primitives).toHaveLength(1)
     for (const p of mesh.primitives) {
       expect(Object.keys(p.attributes).sort()).toEqual(['COLOR_0', 'JOINTS_0', 'NORMAL', 'POSITION', 'TEXCOORD_0', 'WEIGHTS_0'])
-      triangles[Number(level![1])]! += doc.accessors[p.indices]!.count / 3
+      const count = doc.accessors[p.indices]!.count / 3
+      const before = choices.get(level! + kind) ?? 0
+      triangles[Number(level![1])]! += Math.max(0, count - before)
+      choices.set(level! + kind, Math.max(count, before))
       const position = doc.accessors[p.attributes.POSITION!]!
       // stands on the ice at life size
       if (slot === 'kit') expect(Math.abs(position.min![1]!)).toBeLessThan(0.012)
@@ -42,6 +50,27 @@ test.each(['skater', 'goalie'])('%s has the rig, sockets and triangle budget the
   expect(triangles[1]).toBeLessThanOrEqual(6800)
   expect(triangles[2]).toBeLessThanOrEqual(2200)
   expect(triangles[2]).toBeGreaterThan(1000)
+})
+
+test('the skater file holds every head and helmet that a look can ask for', () => {
+  const names = load('skater').doc.meshes.map(m => m.name)
+  for (const level of [0, 1]) {
+    expect(names.filter(n => n.startsWith(`L${level}_head`))).toHaveLength(HEAD_COUNT)
+    expect(names.filter(n => n.startsWith(`L${level}_helmet`))).toHaveLength(HELMETS)
+    expect(names).toContain(`L${level}_broad`)
+  }
+})
+
+test('each person keeps one look, and a club does not look like one family', () => {
+  for (const club of clubs) {
+    const looks = club.roster.map(p => lookOf(club.name, p.name))
+    expect(club.roster.map(p => lookOf(club.name, p.name))).toEqual(looks)
+    expect(new Set(looks.map(l => `${l.head}/${l.hair}/${l.skin}`)).size).toBeGreaterThan(4)
+    for (const l of looks) expect(l.head < HEAD_COUNT && l.helmet < HELMETS).toBe(true)
+  }
+  const all = clubs.flatMap(c => c.roster.map(p => lookOf(c.name, p.name).head))
+  for (let head = 0; head < HEAD_COUNT; head++) expect(all.filter(h => h === head).length).toBeGreaterThan(1)
+  for (const n of [19, 12, 88, 4, 27, 31, 9, 7]) expect(Math.abs(buildOf(n)[0] - 1)).toBeLessThan(0.05)
 })
 
 test('all model files stay under four megabytes', () => {

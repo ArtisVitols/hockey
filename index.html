@@ -146,6 +146,11 @@
         background: linear-gradient(90deg, #ffd166, #ff2e44);
         border-radius: 5px;
       }
+      .online-card { width:min(560px,94vw) }
+      .online-card textarea { width:100%; box-sizing:border-box; height:74px; resize:none; font:12px/1.4 monospace; word-break:break-all; background:#0b1a2c; color:#e6f0fa; border:1px solid #2b4664; border-radius:6px; padding:8px }
+      .online-card h3 { margin:16px 0 6px; text-align:left; font-size:15px }
+      .online-card [role=status] { min-height:20px; font-size:14px; color:#ffc456 }
+      .guest [data-group=difficulty], .guest #restart { display:none }
       #menu,
       #pause-menu {
         position: fixed;

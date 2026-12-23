@@ -9,6 +9,7 @@ import { AnimController } from './animController'
 import { holdShaft } from './ik'
 import { sampleStroke, windupAmount, type BladeOffset } from './stickMotion'
 import type { KitColors, Official } from './kit'
+import { lookOf, type Look } from './looks'
 import type { SkaterBody } from '../physics/skaterBody'
 
 // `?noanim=1` freezes rigs at rest pose (debug aid)
@@ -66,8 +67,9 @@ export class PlayerVisual {
   private solved: { bone: Object3D, clip: Quaternion }[] = []
   private sweater?: ReturnType<typeof sweater>
   private colors: KitColors
+  private club?: [name: string, colors: KitColors, person?: string]
 
-  constructor(colors: ProceduralPlayerColors, private goalie = false, models: PlayerModels | null = null, number=1, name='HOME', official?: Official) {
+  constructor(colors: ProceduralPlayerColors, private goalie = false, models: PlayerModels | null = null, private number=1, name='HOME', official?: Official) {
     this.colors = { ...colors }
     let root: Object3D
     if (models) {
@@ -101,8 +103,10 @@ export class PlayerVisual {
   }
 
   setClub(name: string, colors: KitColors, person?: string) {
-    if (this.body) this.body.kit.paint(name, colors, person)
-    else {
+    if (this.body) {
+      this.club = [name, colors, person]
+      this.wear(lookOf(name, person ?? String(this.number)))
+    } else {
       this.sweater?.(name, colors)
       // procedural materials are identified by the colour they carry
       this.group.traverse(node => {
@@ -118,6 +122,12 @@ export class PlayerVisual {
     }
     this.colors = { jersey: colors.jersey, pants: colors.pants, accent: colors.accent }
     this.dressed = !!(this.body || this.sweater)
+  }
+
+  wear(look: Look) {
+    const [name, colors, person] = this.club!
+    this.body?.setLook(look)
+    this.body?.kit.paint(name, colors, look, person)
   }
 
   // Pick the level of detail for a camera distance in metres.
