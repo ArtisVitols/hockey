@@ -13,7 +13,11 @@ import {
   normalWorld,
   reflector,
   textureBicubic,
+  min,
+  output,
+  vec4,
 } from 'three/tsl'
+import { GLOW } from './postfx'
 
 export interface IceMaterialResult {
   material: MeshPhysicalNodeMaterial
@@ -45,6 +49,9 @@ export function createIceMaterial(paintTex: CanvasTexture, scratchTex: CanvasTex
   material.clearcoatNode = cut.mul(0.55).add(snow).oneMinus().clamp(0, 1)
   material.clearcoatRoughness = 0.07
   material.envMapIntensity = 1.2
+  // Lamps mirrored in the ice are many times brighter than white. Their glow
+  // would spread over the players in front of them.
+  material.outputNode = vec4(min(output.rgb, GLOW - 0.02), output.a)
 
   // Grazing angles reflect strongly (fresnel), scuffed areas blur and dim.
   const viewDir = cameraPosition.sub(positionWorld).normalize()

@@ -3,7 +3,7 @@ import type { RendererStatus } from '../render/renderer'
 import { dismiss } from './navigation'
 import { startSpeedTest } from './speedTest'
 
-const LEVELS = ['Auto', 'Low', 'Medium', 'High']
+const LEVELS = ['Auto', 'Low', 'Medium', 'High', 'Ultra']
 const LABELS: Record<Option, string> = {
   renderer: 'Renderer', resolution: 'Resolution', aa: 'Anti-aliasing', shadows: 'Shadows', reflections: 'Ice reflections',
   ao: 'Ambient occlusion', bloom: 'Light glow', ice: 'Ice marks and snow', crowd: 'Crowd', officials: 'Referees on ice', display: 'Performance display',

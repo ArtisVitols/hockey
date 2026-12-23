@@ -6,14 +6,19 @@ export interface Profile {
   marks: number       // width of the skate mark texture in pixels
   bloom: boolean
   ao: boolean
+  aoScale: number     // ambient occlusion resolution
   aa: 'off' | 'smaa' | 'msaa'
   scale: number       // render resolution, limited by the display's pixel ratio
+  sharp: number       // extra resolution on top of that, 1 = none
+  detail: number      // how much further away detailed players are drawn
 }
 
 export const profiles = {
-  Low: { shadow:512, reflection:0.22, fans:0.45, spray:0.25, marks:2048, bloom:false, ao:false, aa:'msaa', scale:0.75 },
-  Medium: { shadow:1024, reflection:0.35, fans:0.75, spray:0.5, marks:2048, bloom:true, ao:false, aa:'msaa', scale:1 },
-  High: { shadow:2048, reflection:0.5, fans:1, spray:1, marks:4096, bloom:true, ao:true, aa:'msaa', scale:1.5 },
+  Low: { shadow:512, reflection:0.22, fans:0.45, spray:0.25, marks:2048, bloom:false, ao:false, aoScale:0.5, aa:'msaa', scale:0.75, sharp:1, detail:1 },
+  Medium: { shadow:1024, reflection:0.35, fans:0.75, spray:0.5, marks:2048, bloom:true, ao:false, aoScale:0.5, aa:'msaa', scale:1, sharp:1, detail:1 },
+  High: { shadow:2048, reflection:0.5, fans:1, spray:1, marks:4096, bloom:true, ao:true, aoScale:0.5, aa:'msaa', scale:1.5, sharp:1, detail:1 },
+  // only by choice: Auto stops at High
+  Ultra: { shadow:4096, reflection:0.75, fans:1, spray:1, marks:4096, bloom:true, ao:true, aoScale:1, aa:'msaa', scale:1.5, sharp:1.25, detail:2 },
 } satisfies Record<string, Profile>
 export type Level=keyof typeof profiles
 
@@ -26,14 +31,14 @@ export class QualityControl {
   private elapsed=0
   private frames=0
   private sinceDrop=Infinity
-  private failures:Record<Level,number>={Low:0,Medium:0,High:0}
+  private failures:Record<Level,number>={Low:0,Medium:0,High:0,Ultra:0}
   constructor(private apply:(profile:Profile,level:Level)=>void) {}
 
   choose(setting:string) {
     this.auto=setting==='Auto'
     this.sinceDrop=Infinity
-    this.failures={Low:0,Medium:0,High:0}
-    this.set(setting==='Low'||setting==='High'?setting:'Medium')
+    this.failures={Low:0,Medium:0,High:0,Ultra:0}
+    this.set(setting==='Low'||setting==='High'||setting==='Ultra'?setting:'Medium')
   }
 
   private set(level:Level) {

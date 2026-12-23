@@ -4,10 +4,10 @@ import type { Profile } from './quality'
 // 'Preset' follows the quality level. Renderer changes need a page reload.
 export const choices = {
   renderer: ['Auto', 'WebGPU', 'WebGL2'],
-  resolution: ['Preset', '50%', '75%', '100%', '150%', '200%'],
+  resolution: ['Preset', '50%', '75%', '100%', '125%', '150%', '200%'],
   aa: ['Preset', 'Off', 'SMAA', 'MSAA 4x'],
   shadows: ['Preset', 'Low', 'Medium', 'High', 'Ultra'],
-  reflections: ['Preset', 'Off', 'Low', 'Medium', 'High'],
+  reflections: ['Preset', 'Off', 'Low', 'Medium', 'High', 'Ultra'],
   ao: ['Preset', 'Off', 'On'],
   bloom: ['Preset', 'Off', 'On'],
   ice: ['Preset', 'Low', 'Medium', 'High'],
@@ -45,15 +45,19 @@ export function resetGraphics(): void {
 }
 
 // Preset values with the player's own choices on top. `scale` becomes the final
-// pixel ratio: presets never exceed the display, explicit choices may.
+// pixel ratio: presets up to High never exceed the display, Ultra and explicit
+// choices may.
 export function resolveProfile(preset: Profile, g: Graphics, pixelRatio: number): Profile {
   const pick = <T>(value: string, table: Record<string, T>, fallback: T): T => table[value] ?? fallback
   return {
-    scale: g.resolution === 'Preset' ? Math.min(preset.scale, pixelRatio) : pixelRatio * parseInt(g.resolution, 10) / 100,
+    scale: g.resolution === 'Preset' ? Math.min(preset.scale, pixelRatio) * preset.sharp : pixelRatio * parseInt(g.resolution, 10) / 100,
     aa: pick<Profile['aa']>(g.aa, { Off: 'off', SMAA: 'smaa', 'MSAA 4x': 'msaa' }, preset.aa),
     shadow: pick(g.shadows, { Low: 512, Medium: 1024, High: 2048, Ultra: 4096 }, preset.shadow),
-    reflection: pick(g.reflections, { Off: 0, Low: 0.22, Medium: 0.35, High: 0.5 }, preset.reflection),
+    reflection: pick(g.reflections, { Off: 0, Low: 0.22, Medium: 0.35, High: 0.5, Ultra: 0.75 }, preset.reflection),
     ao: pick(g.ao, { Off: false, On: true }, preset.ao),
+    aoScale: preset.aoScale,
+    sharp: preset.sharp,
+    detail: preset.detail,
     bloom: pick(g.bloom, { Off: false, On: true }, preset.bloom),
     marks: pick(g.ice, { Low: 2048, Medium: 2048, High: 4096 }, preset.marks),
     spray: pick(g.ice, { Low: 0.25, Medium: 0.5, High: 1 }, preset.spray),

@@ -79,6 +79,8 @@ export class IceMarks {
   // draws the stamps collected since the last frame into the texture
   flush(renderer: WebGPURenderer): void {
     if (!this.pending && !this.wipe) return
+    // an invisible mark, so that the first real one finds its shader built
+    if (!this.pending) this.stamp(0, 0, 0, 0, 0, 0, 0)
     this.stamps.count = this.pending
     this.stamps.visible = this.pending > 0
     this.stamps.instanceMatrix.needsUpdate = true

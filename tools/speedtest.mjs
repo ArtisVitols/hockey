@@ -27,7 +27,7 @@ try {
   const text = await page.inputValue('.speed-card textarea')
   console.log(text)
   check('missing WebGPU is reported', /WebGPU: not available, .+/.test(text))
-  check('each setting is measured', (text.match(/^WebGL2 · .*[\d.]+ fps, slowest 1% [\d.]+ fps, \d+ draws$/gm) ?? []).length === 2)
+  check('each setting is measured', (text.match(/^WebGL2 · .*[\d.]+ fps, slowest 1% [\d.]+ fps, game [\d.]+ ms, slowest 1% [\d.]+ ms, \d+ draws$/gm) ?? []).length === 2)
   check('graphics card is named', /Graphics: .*SwiftShader/i.test(text))
   await page.evaluate(() => document.querySelector('.speed-card [data-cancel]').click())
   await page.waitForURL(url => !url.search.includes('speedtest'), { waitUntil: 'commit' })

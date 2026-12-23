@@ -1,6 +1,6 @@
 import { confirmChange } from './navigation'
 import { drills } from '../game/practice'
-import type { CameraMode } from '../render/followCamera'
+import { DISTANCE, type CameraMode } from '../render/followCamera'
 
 export type GameMode = '1p' | '2p' | 'demo' | 'practice' | 'shootout'
 export type ControlScheme = 'mouse' | 'classic'
@@ -261,6 +261,7 @@ export class Menu {
 // control scheme are all live-adjustable; changes apply immediately.
 export class PauseMenu {
   onCamera: ((v: CameraMode) => void) | null = null
+  onDistance: ((v: number) => void) | null = null
   onDifficulty: ((v: MenuResult['difficulty']) => void) | null = null
   onControls: ((v: ControlScheme) => void) | null = null
   onResume: (() => void) | null = null
@@ -280,6 +281,10 @@ export class PauseMenu {
           <button data-v="close">Close</button>
           <button data-v="vertical">Vertical (NHL)</button>
         </div>
+        <label class="menu-row camera-distance">
+          <span>Distance</span>
+          Closer <input type="range" min="${DISTANCE.least}" max="${DISTANCE.most}" step="0.05" value="1" aria-label="Camera distance"> Farther
+        </label>
         <div class="menu-row" data-group="difficulty">
           <span>Difficulty</span>
           <button data-v="easy">Easy</button>
@@ -300,6 +305,15 @@ export class PauseMenu {
       </div>`
     document.body.appendChild(this.root)
 
+    // clear the view for a moment, the picture behind shows the new distance
+    let peek = 0
+    this.slider.oninput = () => {
+      this.root.classList.add('peek')
+      clearTimeout(peek)
+      peek = window.setTimeout(() => this.root.classList.remove('peek'), 1200)
+      this.onDistance?.(Number(this.slider.value))
+    }
+
     this.root.addEventListener('click', (e) => {
       const btn = (e.target as HTMLElement).closest('button')
       if (!btn) return
@@ -316,6 +330,10 @@ export class PauseMenu {
       else this.onControls?.(v as ControlScheme)
     })
   }
+
+  private get slider() { return this.root.querySelector<HTMLInputElement>('.camera-distance input')! }
+
+  setDistance(value: number): void { this.slider.value = String(value) }
 
   // reflect state set elsewhere (main menu picks, URL params, localStorage)
   setSelected(group: 'camera' | 'difficulty' | 'controls', v: string): void {

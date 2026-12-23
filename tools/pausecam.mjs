@@ -26,6 +26,19 @@ try {
   await page.evaluate(() => window.__game.advance(2))
   const c2 = await page.evaluate(() => window.__game.match().clock)
   console.log(`PAUSE MENU: visible=${menuVisible} clockFrozen=${c1 === c2}`)
+  // the distance slider belongs to the current view and shows at once behind the menu
+  const distance = await page.evaluate(() => {
+    const slider = document.querySelector('.camera-distance input')
+    const spread = value => {
+      slider.value = value
+      slider.dispatchEvent(new Event('input', { bubbles: true }))
+      const a = window.__game.project(0, -4), b = window.__game.project(0, 4)
+      return Math.hypot(a.x - b.x, a.z - b.z)
+    }
+    const near = spread(0.6), far = spread(1.6)
+    spread(1.3)
+    return { near, far, saved: localStorage.getItem('hockey.cameraDistance') }
+  })
   if (process.argv[2]) {
     // raw CDP capture — page.screenshot waits for frame stability that the
     // ~2 fps swiftshader render loop never reaches. The 0.3 s fade-in also
@@ -46,6 +59,7 @@ try {
   const message = await page.evaluate(() => document.querySelector('dialog[open]')?.textContent ?? '')
   check('no message over the game', !message, message)
   check('VERTICAL MOVE REMAP', upIce)
+  check('distance slider', distance.near > distance.far * 1.2 && JSON.parse(distance.saved).vertical === 1.3 && JSON.parse(distance.saved).close === 1, distance)
   check('pause freeze', menuVisible && c1 === c2)
   check('resume and camera', resumed && saved === 'broadcast')
 } finally { await browser.close() }

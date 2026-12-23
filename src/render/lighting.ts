@@ -78,7 +78,7 @@ function buildLightFixtures(): Group {
 // highlights on helmets and visors come from where the lamps really hang.
 const BANK_X = [-25, -17.5, -10, 10, 17.5, 25]
 const BANK_Z = [-8.5, -3, 3, 8.5]
-const BANK_Y = 15.5
+export const BANK_Y = 15.5
 const BANK_RADIANCE = 26
 
 // Equirect view from centre ice in linear HDR. An 8-bit map would clip the

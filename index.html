@@ -194,6 +194,12 @@
         opacity: 0.7;
         font-size: 14px;
       }
+      .camera-distance { font-size: 14px; }
+      #pause-menu.peek { background: none; backdrop-filter: none; }
+      .peek .menu-card { background: none; border-color: transparent; box-shadow: none; }
+      .peek .menu-card > :not(.camera-distance) { opacity: 0; }
+      .peek .camera-distance { background: rgba(10, 15, 24, 0.85); border-radius: 10px; padding: 8px; }
+      .camera-distance input { width: 190px; }
       .menu-card button {
         background: rgba(255, 255, 255, 0.08);
         color: #dfe8f4;

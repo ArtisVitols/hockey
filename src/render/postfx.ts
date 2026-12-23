@@ -11,7 +11,10 @@ import { boxBlur } from 'three/addons/tsl/display/boxBlur.js'
 import { smaa } from 'three/addons/tsl/display/SMAANode.js'
 import type { Profile } from './quality'
 
-export type PostOptions = Pick<Profile, 'ao' | 'aa' | 'bloom'>
+// Brighter than this glows. The ice stays below it, see iceMaterial.ts.
+export const GLOW = 1.15
+
+export type PostOptions = Pick<Profile, 'ao' | 'aoScale' | 'aa' | 'bloom'>
 
 // Scene -> ambient occlusion -> bloom -> tone mapping and grade -> SMAA.
 // With only MSAA requested the scene renders straight to the canvas.
@@ -23,7 +26,7 @@ export class PostProcessing {
   constructor(private renderer: WebGPURenderer, private scene: Scene, private camera: PerspectiveCamera) {}
 
   configure(options: PostOptions): void {
-    const key = [options.ao, options.aa, options.bloom].join()
+    const key = [options.ao && options.aoScale, options.aa, options.bloom].join()
     if (key === this.current) return
     this.current = key
     this.dispose()
@@ -57,7 +60,7 @@ export class PostProcessing {
         return normalize(cross(across, along))
       })
       const occlusion = ao(depth, normals, this.camera)
-      occlusion.resolutionScale = 0.5
+      occlusion.resolutionScale = options.aoScale
       occlusion.radius.value = 0.45
       occlusion.scale.value = 1.15
       this.parts.push(occlusion, depth)
@@ -67,7 +70,7 @@ export class PostProcessing {
     }
     if (options.bloom) {
       // light fixtures and glints glow, white ice does not
-      const glow = bloom(vec4(color, 1), 0.3, 0.35, 1.15)
+      const glow = bloom(vec4(color, 1), 0.3, 0.35, GLOW)
       this.parts.push(glow)
       color = color.add(glow.rgb)
     }

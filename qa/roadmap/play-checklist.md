@@ -9,7 +9,7 @@ Reload the page once first, so the newest version loads.
 2. Leave the tab in front and do not resize the window. It reloads once in the middle.
 3. Press **COPY RESULTS** and send the text, plus your monitor's refresh rate (Hz).
 
-It tries High, High with a small crowd, High at double resolution, Medium and Low, on WebGPU and WebGL2. Your own settings stay as they were. Use a full-screen window (F11) for the most useful numbers.
+It tries Ultra, High, High at double resolution, Medium and Low, on WebGPU and WebGL2. "game" is the time the game's own code needs per frame, "GPU" the time of the graphics card (WebGPU only). Your own settings stay as they were. Use a full-screen window (F11) for the most useful numbers.
 
 ## 2. Playing (20 minutes)
 

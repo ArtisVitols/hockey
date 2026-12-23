@@ -1,6 +1,7 @@
 import { test,expect,vi } from 'vitest'
 import { Vector3 } from 'three'
-import { FollowCamera,CAMERA_MODES } from './followCamera'
+import { CAMERA_MODES,CEILING,DISTANCE,FollowCamera,readDistances } from './followCamera'
+import { BANK_Y } from './lighting'
 import { GameSession } from '../game/session'
 import { DIFFICULTIES } from '../ai/skaterBrain'
 
@@ -12,7 +13,7 @@ test('puck and player framing at nine camera and aspect combinations',()=>{
       rig.mode=mode
       rig.camera.aspect=aspect
       rig.camera.updateProjectionMatrix()
-      return {rig,aspect,puck:0,player:0}
+      return {rig,aspect,puck:0,player:0,top:0,lens:0}
     }))
     const g=new GameSession(13,DIFFICULTIES.medium!,30)
     const v=new Vector3()
@@ -28,7 +29,9 @@ test('puck and player framing at nine camera and aspect combinations',()=>{
         const {rig}=row
         rig.update(1/60,body.pos,puck.pos,g.match.defendsOf(0),puck.vel)
         rig.camera.updateMatrixWorld()
+        row.top=Math.max(row.top,rig.camera.position.y)
         if(!live) continue
+        row.lens+=rig.camera.fov
         for(const target of ['player','puck'] as const){
           v.copy(target==='player'?body.pos:puck.pos).project(rig.camera)
           if(Math.abs(v.x)<=0.9 && Math.abs(v.y)<=0.9 && Math.abs(v.z)<1) row[target]++
@@ -36,8 +39,9 @@ test('puck and player framing at nine camera and aspect combinations',()=>{
       }
     }
     expect(samples).toBeGreaterThan(5000)
-    for(const {rig,aspect,puck,player} of rigs){
-      console.log(rig.mode,aspect,puck/samples,player/samples)
+    for(const {rig,aspect,puck,player,top,lens} of rigs){
+      console.log(rig.mode,aspect,puck/samples,player/samples,top,lens/samples)
+      expect.soft(top).toBeLessThanOrEqual(CEILING+1e-6)
       expect.soft(puck/samples).toBeGreaterThanOrEqual(0.99)
       expect.soft(player/samples).toBeGreaterThanOrEqual(0.95)
     }
@@ -84,4 +88,32 @@ test('quick changes of direction and jumps of play do not jerk the camera',()=>{
       expect(pass.jolt).toBeLessThan(8)
     }
   } finally {vi.unstubAllGlobals()}
+})
+
+test('the camera stays below the lamps at every distance, farther shows more',()=>{
+  vi.stubGlobal('window',{innerWidth:1280,innerHeight:720})
+  try {
+    expect(CEILING).toBeLessThan(BANK_Y-1)
+    for(const mode of CAMERA_MODES){
+      let before=0
+      for(const own of [DISTANCE.least,1,1.3,DISTANCE.most]){
+        const rig=new FollowCamera()
+        rig.mode=mode
+        rig.distance[mode]=own
+        // the puck is far away from the player: the widest picture of a match
+        rig.update(4,new Vector3(-22,0,-9),new Vector3(22,0,9),1)
+        expect(rig.camera.position.y).toBeLessThanOrEqual(CEILING+1e-6)
+        rig.update(4,new Vector3(),new Vector3(1,0,0),1)
+        expect(rig.camera.position.y).toBeLessThanOrEqual(CEILING+1e-6)
+        const shown=rig.camera.position.y*Math.tan(rig.camera.fov*Math.PI/360)
+        expect(shown).toBeGreaterThan(before*1.1)
+        before=shown
+      }
+    }
+  } finally {vi.unstubAllGlobals()}
+})
+
+test('saved camera distances are checked one by one',()=>{
+  expect(readDistances('{"vertical":1.4,"close":9,"broadcast":"x"}')).toEqual({broadcast:1,close:1,vertical:1.4})
+  for(const raw of [null,'{bad','null','7']) expect(readDistances(raw)).toEqual({broadcast:1,close:1,vertical:1})
 })

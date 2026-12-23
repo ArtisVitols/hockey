@@ -11,6 +11,9 @@ test('auto lowers load and recovers with a five second minimum dwell',()=>{
   for(let i=0;i<6000;i++) controller.frame(0.01),t+=0.01
   expect(changes.at(-1)?.level).toBe('High')
   for(let i=1;i<changes.length;i++) expect(changes[i]!.at-changes[i-1]!.at).toBeGreaterThanOrEqual(5)
+  controller.choose('Ultra')
+  for(let i=0;i<600;i++) controller.frame(0.05)
+  expect(changes.at(-1)?.level).toBe('Ultra')
   controller.choose('Medium')
   for(let i=0;i<600;i++) controller.frame(0.05)
   expect(changes.at(-1)?.level).toBe('Medium')

@@ -11,6 +11,8 @@ import { GameSession } from './game/session'
 import { TEAMS } from './game/teams'
 import {
   Scene,
+  type Light,
+  type Object3D,
   Mesh,
   CylinderGeometry,
   MeshStandardMaterial,
@@ -21,7 +23,7 @@ import {
 } from 'three'
 import { createRenderer, GpuTimer, onGraphicsLost, requestedRenderer } from './render/renderer'
 import { createOrbitCamera } from './render/camera'
-import { FollowCamera, CAMERA_MODES, type CameraMode } from './render/followCamera'
+import { FollowCamera, CAMERA_MODES, readDistances, type CameraMode } from './render/followCamera'
 import { setupLighting } from './render/lighting'
 import { PostProcessing } from './render/postfx'
 import { buildRink } from './arena/rink'
@@ -74,6 +76,7 @@ async function start() {
   const useOrbit = params.get('cam') !== null
 
   const follow = new FollowCamera()
+  follow.distance = readDistances(localStorage.getItem('hockey.cameraDistance'))
   // camera view: URL param (headless verification) > saved preference
   const camParam = params.get('camview')
   const camSaved = localStorage.getItem('hockey.camera')
@@ -293,6 +296,9 @@ async function start() {
   const menu = new Menu()
   let tier = 'Medium'
   let preset: Profile = profiles.Medium
+  let playerDetail = 1
+  // the next frame draws everything once, see drawEverything()
+  let fresh = false
   const applyGraphics = () => {
     const profile = resolveProfile(preset, graphics, devicePixelRatio)
     keyLight.shadow.mapSize.setScalar(profile.shadow)
@@ -300,6 +306,8 @@ async function start() {
     crowd.setDensity(profile.fans)
     iceEffects.sprayAmount = profile.spray
     iceEffects.marks.resize(profile.marks)
+    playerDetail = profile.detail
+    fresh = true
     post.configure(profile)
     renderer.setPixelRatio(profile.scale)
     renderer.setSize(innerWidth,innerHeight)
@@ -421,6 +429,7 @@ async function start() {
   const pauseMenu = new PauseMenu()
   document.getElementById('restart')!.onclick = () => confirmChange('RESTART',()=>restart())
   pauseMenu.setSelected('camera', follow.mode)
+  pauseMenu.setDistance(follow.distance[follow.mode])
   function resetInput() {
     input.reset()
     classic.reset()
@@ -442,6 +451,14 @@ async function start() {
   pauseMenu.onCamera = (v) => {
     follow.mode = v
     localStorage.setItem('hockey.camera', v)
+    pauseMenu.setDistance(follow.distance[v])
+    aimCamera(4)
+  }
+  // the paused picture behind the menu shows the change at once
+  pauseMenu.onDistance = (v) => {
+    follow.distance[follow.mode] = v
+    localStorage.setItem('hockey.cameraDistance', JSON.stringify(follow.distance))
+    aimCamera(4)
   }
   pauseMenu.onDifficulty = (v) => {
     session.setDifficulty(DIFFICULTIES[v]!)
@@ -523,7 +540,7 @@ async function start() {
       if (!visual.group.visible) return
       visual.charge = 0
       visual.celebrating = false
-      visual.setDistance(visual.group.position.distanceTo(camera.position))
+      visual.setDistance(visual.group.position.distanceTo(camera.position) / playerDetail)
       visual.sync(recorder.stand[i]!, 1, step, recorder.puck, recorder.owner === i)
     })
     puckMesh.position.copy(recorder.puck)
@@ -841,7 +858,7 @@ async function start() {
       visual.charge = world.possession.owner !== body ? 0 :
         body === controlled && mode !== 'demo' ? Math.max(activeInput().shootCharge, pad.shootCharge) :
         body === controlled2 && mode === '2p' ? pad.shootCharge : 0
-      visual.setDistance(visual.group.position.distanceTo(camera.position))
+      visual.setDistance(visual.group.position.distanceTo(camera.position) / playerDetail)
       visual.sync(body, alpha, dt, puckShown, world.possession.owner === body)
       if (boxed) visual.group.position.y = 0.18 // floor of the penalty box
     }
@@ -859,7 +876,7 @@ async function start() {
     officialVisuals.forEach((visual, i) => {
       visual.group.visible = crew
       if (!crew) return
-      visual.setDistance(visual.group.position.distanceTo(camera.position))
+      visual.setDistance(visual.group.position.distanceTo(camera.position) / playerDetail)
       visual.sync(officials.bodies[i]!, 1, dt, puckShown)
     })
     onIce.length = 0
@@ -878,7 +895,31 @@ async function start() {
 
     follow.reduced = preferences.reduced
     if (orbit) orbit.controls.update()
-    else follow.update(dt, mode === 'demo' || !world.skaters.includes(controlled) ? puckMesh.position : visuals.get(controlled)!.group.position, puckMesh.position, match.defendsOf(0), world.puck.vel, world.passTarget?.pos)
+    else aimCamera(dt)
+  }
+
+  function aimCamera(dt: number) {
+    if (director.active) return
+    follow.update(dt, mode === 'demo' || !world.skaters.includes(controlled) ? puckMesh.position : visuals.get(controlled)!.group.position, puckMesh.position, match.defendsOf(0), world.puck.vel, world.passTarget?.pos)
+  }
+
+  // Shaders are built when something is first drawn, which would stall the match
+  // whenever a new object comes into view. Draw all of it in one frame instead:
+  // behind the loading screen with hidden parts too, later only what is off screen.
+  function drawEverything(hidden: boolean): () => void {
+    const changed: [Object3D, boolean, boolean][] = []
+    scene.traverse(o => {
+      if ((o as Light).isLight || (o.visible || !hidden) && !o.frustumCulled) return
+      changed.push([o, o.visible, o.frustumCulled])
+      if (hidden) o.visible = true
+      o.frustumCulled = false
+    })
+    return () => {
+      for (const [o, visible, culled] of changed) {
+        o.visible = visible
+        o.frustumCulled = culled
+      }
+    }
   }
 
   renderer.setAnimationLoop(() => {
@@ -914,9 +955,12 @@ async function start() {
 
     if (!document.hidden && !paused && !manualClock) quality.frame(elapsed)
     iceEffects.render(renderer)
+    const restore = fresh && !manualClock && stopAfter === Infinity && !speed?.quick ? drawEverything(!frameCount) : null
+    fresh = false
     post.render()
+    restore?.()
     gpuTimer.collect()
-    speed?.frame(elapsed, gpuTimer.milliseconds, renderer.info.render.drawCalls, `${renderer.domElement.width}×${renderer.domElement.height}`)
+    speed?.frame(elapsed, gpuTimer.milliseconds, renderer.info.render.drawCalls, performance.now() - now, `${renderer.domElement.width}×${renderer.domElement.height}`)
 
     trace?.record(elapsed*1000,cpuMs,renderer.info.render.drawCalls,engine.droppedSeconds)
     frames++
@@ -929,6 +973,7 @@ async function start() {
       fpsTime = 0
     }
 
+    if (!frameCount) loading.classList.add('hidden')
     if (++frameCount >= stopAfter) {
       renderer.setAnimationLoop(null)
       badge.textContent = `${backend} · stopped @ ${frameCount}`
@@ -936,7 +981,6 @@ async function start() {
     }
   })
 
-  loading.classList.add('hidden')
   onGraphicsLost(renderer, () => {
     renderer.setAnimationLoop(null)
     graphicsFailure('GRAPHICS STOPPED', `The ${backend} driver stopped responding. Reload to continue, or switch to WebGL2 if this repeats.`)
@@ -972,6 +1016,7 @@ async function start() {
     resources:()=>({textures:renderer.info.memory.textures,geometries:renderer.info.memory.geometries,actors:world.skaters.length}),
     actors:()=>world.skaters.map(b=>({sweater:!!visuals.get(b)?.dressed,visible:!!visuals.get(b)?.group.visible})),
     project: (x,z) => {
+      camera.updateMatrixWorld()
       const p = new Vector3(x,0,z).project(camera)
       return { x: (1+p.x)*innerWidth/2, z: (1-p.y)*innerHeight/2 }
     },

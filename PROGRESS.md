@@ -212,3 +212,19 @@ The user reported that the camera is locked to the puck and swings with it. Caus
 Measured over two seeded matches with the real player switching, old and new: camera reversals per minute 44 and 17 (Broadcast), 64 and 23 (Close), 50 and 22 (Vertical). Puck inside 90% of the frame at least 99% of the time (100% before), controlled player at least 95%. Mean camera height is 10 to 17% greater. How it feels still needs the user's judgement.
 
 Evidence: build, 242 unit tests, production preview, pause check, 15 of 17 browser cases in the full run. controller and speedtest hit page timeouts while other projects loaded the machine (load 12 on 4 cores) and passed when rerun one at a time.
+
+### 2026-12-23 Ultra level, height limit and distance for the camera (branch ultra-quality)
+
+The calmer camera was pushed to main as 8eea645 on the user's request. Pages run 51283738712 succeeded and the live bundle matches the local build (index-C98WFbWd.js).
+
+First WebGPU speed test on real hardware, integrated AMD graphics: 60 fps at Low, Medium and High, 7.6 ms GPU time at High. Double resolution 40 fps, 22.7 ms. Dips did not follow the graphics load.
+
+New:
+- Ultra quality, by choice only: 1.25 times the resolution, 4096 shadows, 0.75 reflections, full resolution ambient occlusion, detailed players at twice the distance. Its speed on real hardware is not measured.
+- Shaders of hidden and off-screen objects are built in the first frame. A count on WebGL2 at Low showed 4 programs built during a match before and none after. Whether the dips on real hardware shrink is not known.
+- The speed test includes Ultra and reports the game's own time per frame.
+- The user reported that the vertical camera rises above the lamps. Lamps hang at 15.5 m, the camera averaged 22 m. It now stays at or below 14 m in every view and inside the building; for a wider picture it slides back and widens the lens. Over two seeded matches the puck was on screen 98.7 to 99.3% of the time.
+- Camera distance slider in the pause menu, saved per view.
+- The ice no longer feeds the light glow. Lamps mirrored in it had washed out players and lines, confirmed by switching the glow off.
+
+Evidence: 245 unit tests, build, production preview, pause check. 16 of 17 browser cases passed in the full run; speedtest timed out because of the new first frame, now skipped in its shortened form. After the last changes (glow, slider view, speed test) speedtest, graphics, pausecam, menu-paths, navigation and broadcast were rerun and passed; the other 11 were not repeated.

@@ -1,4 +1,7 @@
 import { PerspectiveCamera, Vector3 } from 'three'
+import { BANK_Y } from './lighting'
+import { ROWS, rowDistance } from '../arena/seating'
+import { RINK } from '../config'
 
 export type CameraMode = 'broadcast' | 'close' | 'vertical'
 export const CAMERA_MODES: CameraMode[] = ['broadcast', 'close', 'vertical']
@@ -15,6 +18,25 @@ const FOLLOW: Record<CameraMode, Follow> = {
 const LEAD = 0.25 // seconds the camera looks ahead of play that keeps its direction
 const RECENTRE = 0.35 // share of the free drift taken back per second
 
+// Lamps and scoreboard hang above this height and would block the view. See frame()
+// for what happens up here instead of climbing further.
+export const CEILING = BANK_Y - 1.5
+const LENS = Math.tan(46*Math.PI/360)
+const MOST = 70 // largest picture size
+const BEHIND = rowDistance(ROWS-1) // metres outside the boards, above the last row
+
+// The player's own camera distance, 1 = as designed.
+export const DISTANCE = { least: 0.6, most: 1.6 }
+export function readDistances(raw: string | null): Record<CameraMode, number> {
+  let saved: Partial<Record<string, unknown>> = {}
+  try { saved = JSON.parse(raw ?? '{}') ?? {} } catch { /* corrupt settings fall back to 1 */ }
+  const pick = (mode: CameraMode) => {
+    const value = saved[mode]
+    return typeof value === 'number' && value >= DISTANCE.least && value <= DISTANCE.most ? value : 1
+  }
+  return { broadcast: pick('broadcast'), close: pick('close'), vertical: pick('vertical') }
+}
+
 const AHEAD = 0.3 // seconds of puck travel kept in frame
 
 const _ahead = new Vector3()
@@ -24,6 +46,8 @@ const _up = new Vector3()
 const _relative = new Vector3()
 const _net = new Vector3()
 const _offset = new Vector3()
+const _seat = new Vector3()
+const _subjects = [0,1,2,3,4].map(() => new Vector3())
 
 const ramp = (value: number, from: number, to: number) => {
   const t = Math.max(0, Math.min(1, (value - from) / (to - from)))
@@ -56,7 +80,8 @@ export class FollowCamera {
   readonly camera: PerspectiveCamera
   mode: CameraMode = 'broadcast'
   reduced = false
-  private zoom = new Glide(1)
+  distance = readDistances(null)
+  private size = new Glide(20)
   private x = new Glide()
   private z = new Glide()
   private focus = new Vector3()
@@ -129,20 +154,10 @@ export class FollowCamera {
     }
     this.focus.set(this.x.value,0.5,this.z.value)
 
-    // Project on a fixed camera basis. For every subject, solve for the
-    // distance required by each half-frustum, accounting for its depth.
-    const base = _offset.length()
-    _offset.normalize()
-    _side.crossVectors(this.camera.up,_offset).normalize()
-    _up.crossVectors(_offset,_side)
-    const half = Math.tan(this.camera.fov*Math.PI/360)*0.84
-    const width = half*this.camera.aspect
-    let distance = this.reduced ? Math.max(base,30) : base
-    const fit = (point:Vector3) => {
-      _relative.subVectors(point,this.focus)
-      distance = Math.max(distance,_relative.dot(_offset)+Math.max(
-        Math.abs(_relative.dot(_side))/width,Math.abs(_relative.dot(_up))/half))
-    }
+    // Everything that has to be in the picture
+    const own = this.distance[this.mode]
+    let count = 0
+    const fit = (point:Vector3) => { (_subjects[count++]!).copy(point) }
     fit(puckPos)
     // make room before a fast puck gets there
     if (velocity && !cut) {
@@ -154,10 +169,61 @@ export class FollowCamera {
     if (receiver) fit(receiver)
     if (nearNet > 0) fit(_net.lerpVectors(puckPos,_net,nearNet))
     // Open briskly for passes, ease back in slowly once the play settles.
-    const scale = distance/base
-    if (cut) this.zoom.set(scale)
-    else this.zoom.to(scale,scale > this.zoom.value ? open : close,dt)
-    this.camera.position.copy(this.focus).addScaledVector(_offset,base*this.zoom.value)
+    const least = Math.max(_offset.length()*own,this.reduced ? 30 : 0)
+    // a closer camera lets play come nearer to the edge, a farther one less so
+    const edge = 0.84/Math.sqrt(own)
+    const shows = (size:number) => {
+      const lens = this.frame(size)
+      const distance = _seat.length()
+      _seat.divideScalar(distance)
+      _side.crossVectors(this.camera.up,_seat).normalize()
+      _up.crossVectors(_seat,_side)
+      const half = LENS*lens*edge
+      for (let i = 0; i < count; i++) {
+        _relative.subVectors(_subjects[i]!,this.focus)
+        const reach = (distance-_relative.dot(_seat))*half
+        if (Math.abs(_relative.dot(_up)) > reach || Math.abs(_relative.dot(_side)) > reach*this.camera.aspect) return false
+      }
+      return true
+    }
+    let size = least
+    if (!shows(least)) {
+      let low = least
+      size = MOST
+      for (let i = 0; i < 12; i++) {
+        const middle = (low+size)/2
+        if (shows(middle)) size = middle
+        else low = middle
+      }
+    }
+    if (cut) this.size.set(size)
+    else this.size.to(size,size > this.size.value ? open : close,dt)
+    const fov = Math.atan(LENS*this.frame(this.size.value))*360/Math.PI
+    this.camera.position.copy(this.focus).add(_seat)
+    if (Math.abs(fov-this.camera.fov) > 0.001) {
+      this.camera.fov = fov
+      this.camera.updateProjectionMatrix()
+    }
     this.camera.lookAt(this.focus)
+  }
+
+  // Turns a picture size (camera distance in metres) into the camera's seat
+  // relative to the focus, and returns how much wider the lens gets. Below the
+  // lamps it backs away along the view's own angle. At the height limit it
+  // slides back over the stands and widens the lens, half of each.
+  private frame(size: number): number {
+    const length = _offset.length()
+    const highest = (CEILING-this.focus.y)*length/_offset.y
+    const beyond = Math.max(1,size/highest)
+    _seat.copy(_offset).multiplyScalar(Math.min(size,highest)/length)
+    _seat.x *= Math.sqrt(beyond)
+    _seat.z *= Math.sqrt(beyond)
+    // the back wall of the arena stops the slide, the lens covers the rest
+    const wanted = _seat.length()
+    const room = (seat: number, focus: number, half: number) =>
+      Math.max(-half-BEHIND-focus,Math.min(half+BEHIND-focus,seat))
+    _seat.x = room(_seat.x,this.focus.x,RINK.halfLength)
+    _seat.z = room(_seat.z,this.focus.z,RINK.halfWidth)
+    return Math.sqrt(beyond)*wanted/_seat.length()
   }
 }
