@@ -43,3 +43,45 @@ test('puck and player framing at nine camera and aspect combinations',()=>{
     }
   } finally {vi.unstubAllGlobals()}
 },30000)
+
+test('quick changes of direction and jumps of play do not jerk the camera',()=>{
+  vi.stubGlobal('window',{innerWidth:1280,innerHeight:720})
+  try {
+    for(const mode of CAMERA_MODES){
+      const rig=new FollowCamera()
+      rig.mode=mode
+      const skater=new Vector3(0,0,0),puck=new Vector3(0,0,0),velocity=new Vector3()
+      rig.update(4,skater,puck,1)
+      const last=rig.camera.position.clone(),step=new Vector3(),before=new Vector3()
+      const run=(seconds:number,move:(t:number)=>void)=>{
+        let jolt=0,least=Infinity,most=-Infinity
+        for(let i=0;i<seconds*60;i++){
+          move(i/60)
+          rig.update(1/60,skater,puck,1,velocity)
+          step.subVectors(rig.camera.position,last).multiplyScalar(60)
+          last.copy(rig.camera.position)
+          jolt=Math.max(jolt,before.distanceTo(step))
+          before.copy(step)
+          const along=mode==='vertical'?last.z:last.x
+          least=Math.min(least,along)
+          most=Math.max(most,along)
+        }
+        return {jolt,sway:most-least}
+      }
+      // stickhandling: a metre either way, turning round three times a second
+      const deke=run(4,t=>{
+        puck.x=puck.z=Math.sin(t*Math.PI*3)
+        velocity.x=velocity.z=3*Math.PI*Math.cos(t*Math.PI*3)
+      })
+      expect(deke.sway).toBeLessThan(0.4)
+      // the player switches to a team mate nine metres away
+      expect(run(2,()=>{ skater.set(-8,0,4) }).jolt).toBeLessThan(6)
+      // a hard pass comes straight back off the boards
+      const pass=run(1.6,t=>{
+        velocity.set(0,0,t<0.6?18:-18)
+        puck.z=t<0.6?t*18:Math.max(-8,10.8-(t-0.6)*18)
+      })
+      expect(pass.jolt).toBeLessThan(8)
+    }
+  } finally {vi.unstubAllGlobals()}
+})

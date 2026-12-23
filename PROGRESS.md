@@ -200,3 +200,15 @@ New: a speed test in the graphics settings (five settings on WebGPU and WebGL2, 
 Evidence: 241 unit tests, build, production preview, A4 pause check, 17 browser cases. In the last full run speedtest timed out beside the graphics case. After moving them apart in the suite it passed next to modes, exhibition and training. Only test files changed after the full run. The routine check measures Medium and Low; all five settings passed once in a longer run. The routine check has no WebGPU. One separate run with software WebGPU went through both renderers and measured Medium and Low on each. It showed no GPU time, so that field is untested.
 
 Pausecam crash: 27 repeats with three browsers at once gave one failure, in which the page ignored keys, and no page crash. Six plain page loads were clean. A software graphics driver stopping under load would explain both, but this was not observed. Failures now print graphics messages and any open dialog.
+
+### 2026-12-23 Release checks published, calmer camera (branch calm-camera)
+
+Speed test and one-player controller support were pushed to main as 141ffec on the user's request. Pages run 51120301160 succeeded and the live bundle matches the local build (index-DckBgXZ3.js).
+
+First speed test on real hardware, integrated AMD graphics, WebGL2: 60 fps at Low, Medium and High, slowest 1% 34 fps at High. WebGPU was not available in that browser. No quality level changed.
+
+The user reported that the camera is locked to the puck and swings with it. Cause: the follow target changed instantly with puck speed, passes, player switches and net proximity, and the zoom opened in one frame. Now play may drift a few metres before the camera moves, a damped spring moves it, quick reversals are filtered out, and the zoom opens in advance and gradually.
+
+Measured over two seeded matches with the real player switching, old and new: camera reversals per minute 44 and 17 (Broadcast), 64 and 23 (Close), 50 and 22 (Vertical). Puck inside 90% of the frame at least 99% of the time (100% before), controlled player at least 95%. Mean camera height is 10 to 17% greater. How it feels still needs the user's judgement.
+
+Evidence: build, 242 unit tests, production preview, pause check, 15 of 17 browser cases in the full run. controller and speedtest hit page timeouts while other projects loaded the machine (load 12 on 4 cores) and passed when rerun one at a time.
