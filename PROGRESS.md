@@ -228,3 +228,13 @@ New:
 - The ice no longer feeds the light glow. Lamps mirrored in it had washed out players and lines, confirmed by switching the glow off.
 
 Evidence: 245 unit tests, build, production preview, pause check. 16 of 17 browser cases passed in the full run; speedtest timed out because of the new first frame, now skipped in its shortened form. After the last changes (glow, slider view, speed test) speedtest, graphics, pausecam, menu-paths, navigation and broadcast were rerun and passed; the other 11 were not repeated.
+
+### 2026-12-23 Black screen under WebGPU (branch webgpu-black)
+
+Ultra, the camera height limit and the distance slider were pushed to main as 28ff4f7 on the user's request. Pages run 51293803314 succeeded and the live bundle matches the local build (index-BuE_vxMD.js).
+
+The user reported a black picture with only the interface left, under WebGPU. Reproduced with software WebGPU by changing the quality from Medium to High in a running match. Cause: a new shadow size makes three.js delete the shadow texture while its bindings still use it, and WebGPU rejects the frames. Auto does this change by itself. Resizing the texture between frames did not help. Now the key light is replaced when the shadow size changes.
+
+The user's WebGPU speed test numbers for Medium and Low were taken after such a change and are probably invalid. High came first and is not affected.
+
+Evidence: visible and no rejected frame through High, Low, Ultra and Medium. New browser case webgpu-quality passes in 111 s and fails on the old code with 32 rejected frames. 245 unit tests, build, pausecam, graphics, broadcast, modes and speedtest pass. The other 11 cases were not repeated. Not yet confirmed on the user's hardware.

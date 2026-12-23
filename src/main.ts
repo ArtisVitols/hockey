@@ -86,7 +86,7 @@ async function start() {
   const orbit = useOrbit ? createOrbitCamera(renderer.domElement) : null
   const camera = orbit ? orbit.camera : follow.camera
 
-  const keyLight = setupLighting(scene, manualClock ? 256 : 1024)
+  let keyLight = setupLighting(scene, manualClock ? 256 : 1024)
   const iceEffects = new IceEffects(scene)
   const rink = buildRink(iceEffects.marks.texture)
   camera.layers.enable(NO_REFLECTION)
@@ -299,9 +299,22 @@ async function start() {
   let playerDetail = 1
   // the next frame draws everything once, see drawEverything()
   let fresh = false
+  // three.js cannot resize a shadow texture that is in use: WebGPU would reject
+  // every later frame because of the deleted one, and the screen stays black.
+  // A new light brings a new texture, and its materials forget the old one.
+  const resizeShadow = (size: number) => {
+    const old = keyLight
+    if (old.shadow.map) {
+      keyLight = old.clone()
+      scene.remove(old, old.target)
+      scene.add(keyLight, keyLight.target)
+      old.dispose()
+    }
+    keyLight.shadow.mapSize.setScalar(size)
+  }
   const applyGraphics = () => {
     const profile = resolveProfile(preset, graphics, devicePixelRatio)
-    keyLight.shadow.mapSize.setScalar(profile.shadow)
+    if (keyLight.shadow.mapSize.x !== profile.shadow) resizeShadow(profile.shadow)
     rink.setReflection(profile.reflection)
     crowd.setDensity(profile.fans)
     iceEffects.sprayAmount = profile.spray
